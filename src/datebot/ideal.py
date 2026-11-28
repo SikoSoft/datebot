@@ -23,7 +23,7 @@ MAX_ALSO = 2
 MAX_PERSONALITY = 10
 CANDIDATES = 60  # profiles returned per ranking
 MIN_MATCH_TRAITS = 3  # fewer detectable traits than this and a profile gets no match percentage
-LOOK_SECTIONS = ("Looks", "Body", "Details", "Style", "Face", "Face (CLIP)")
+LOOK_SECTIONS = ("Looks", "Body", "Details", "Style")  # face traits are NOT here: 39 near-baseline face picks swamped the match
 IGNORED_LABELS = {attributes.UNCLEAR, "not visible"}
 SHOWS = "shows it"
 LOAD = object()  # build(trained=LOAD): load the saved model; None means "no model"
