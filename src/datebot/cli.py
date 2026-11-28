@@ -68,6 +68,12 @@ def faces() -> None:
         typer.secho("Face detection needs MediaPipe. Run: uv sync --extra face", fg=typer.colors.RED)
         raise typer.Exit(1)
     typer.echo(f"Scanned {n} photo(s). {status['with_face']} of {status['scanned']} scanned photos have a face.")
+    try:
+        with db.session() as conn:
+            crops = face.embed_pending_crops(conn)
+        typer.echo(f"Embedded {crops} face crop(s).")
+    except ImportError:
+        typer.secho("Face crops need CLIP to embed. Run: uv sync --extra embed", fg=typer.colors.YELLOW)
 
 
 @app.command()

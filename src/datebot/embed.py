@@ -26,12 +26,17 @@ def _load():
 
 def embed_images(paths: list[str], batch_size: int = 16) -> np.ndarray:
     """Return L2-normalized CLIP embeddings, shape (len(paths), dim)."""
+    return embed_pil([Image.open(p) for p in paths], batch_size)
+
+
+def embed_pil(images: list[Image.Image], batch_size: int = 16) -> np.ndarray:
+    """L2-normalized CLIP embeddings of in-memory images, shape (len(images), dim)."""
     import torch
 
     model, preprocess, device = _load()
     out = []
-    for i in range(0, len(paths), batch_size):
-        batch = torch.stack([preprocess(Image.open(p).convert("RGB")) for p in paths[i : i + batch_size]])
+    for i in range(0, len(images), batch_size):
+        batch = torch.stack([preprocess(im.convert("RGB")) for im in images[i : i + batch_size]])
         with torch.no_grad():
             feats = model.encode_image(batch.to(device))
             feats = feats / feats.norm(dim=-1, keepdim=True)

@@ -108,3 +108,59 @@ def scan_pending(conn: sqlite3.Connection, detector: Detector | None = None, pro
             det.close()
     conn.commit()
     return done
+
+
+# --- face crops ----------------------------------------------------------------------------------------
+
+CROP_LAYOUT = "crop-v1"  # bump when the crop recipe changes: crops are re-embedded from the stored landmarks
+CROP_MARGIN = 1.35  # crop side = this x the longer side of the landmark box (keeps forehead, hair line and ears)
+
+
+def crop_box(landmarks: np.ndarray, w: int, h: int) -> tuple[int, int, int, int]:
+    """A square pixel box around the face, clamped to the image (it may come out narrower at an edge)."""
+    xs, ys = landmarks[:, 0] * w, landmarks[:, 1] * h
+    cx, cy = (xs.min() + xs.max()) / 2, (ys.min() + ys.max()) / 2
+    half = max(xs.max() - xs.min(), ys.max() - ys.min()) * CROP_MARGIN / 2
+    return (max(0, int(cx - half)), max(0, int(cy - half)), min(w, int(cx + half) + 1), min(h, int(cy + half) + 1))
+
+
+def crop_model_key(embed_id: str) -> str:
+    return f"{embed_id}|{CROP_LAYOUT}"
+
+
+def embed_pending_crops(conn: sqlite3.Connection) -> int:
+    """CLIP-embed the crop of every stored face that lacks an embedding for the current model. Returns how many."""
+    from datebot import embed
+
+    key = crop_model_key(embed.EMBED_ID)
+    pending = db.faces_missing_crop_embeddings(conn, key)
+    done = 0
+    by_photo: dict[str, list] = {}
+    for r in pending:
+        by_photo.setdefault(r["path"], []).append(r)
+    batch_ids, batch_imgs = [], []
+
+    def flush():
+        nonlocal done
+        if not batch_imgs:
+            return
+        for fid, vec in zip(batch_ids, embed.embed_pil(batch_imgs)):
+            db.set_face_crop_embedding(conn, fid, vec, key)
+        conn.commit()
+        done += len(batch_ids)
+        batch_ids.clear()
+        batch_imgs.clear()
+
+    for path, rows in by_photo.items():
+        try:
+            img = load_image(path)
+        except (OSError, ValueError):
+            continue
+        for r in rows:
+            lm = np.frombuffer(r["landmarks"], dtype=np.float32).reshape(-1, 3)
+            batch_ids.append(r["id"])
+            batch_imgs.append(img.crop(crop_box(lm, *img.size)))
+        if len(batch_imgs) >= 64:
+            flush()
+    flush()
+    return done

@@ -1,4 +1,5 @@
 import numpy as np
+import pytest
 from PIL import Image
 
 from datebot import db, face
@@ -61,3 +62,14 @@ def test_unreadable_photo_is_skipped_and_retried(tmp_path):
     db.add_profile(conn, "manual", [str(bad)])
     assert face.scan_pending(conn, FakeDetector(1)) == 0
     assert len(db.photos_missing_face_scan(conn, face.DETECTOR)) == 1
+
+
+def test_crop_box_is_square_around_the_face_and_clamped():
+    lm = np.zeros((face.N_LANDMARKS, 3), dtype=np.float32)
+    lm[:, 0] = np.linspace(0.4, 0.6, face.N_LANDMARKS)  # 20% of the width
+    lm[:, 1] = np.linspace(0.3, 0.7, face.N_LANDMARKS)  # 40% of the height: the longer side decides
+    x0, y0, x1, y1 = face.crop_box(lm, 1000, 1000)
+    assert abs((x1 - x0) - (y1 - y0)) <= 2
+    assert (y1 - y0) == pytest.approx(400 * face.CROP_MARGIN, abs=3)
+    edge = np.array([[0.0, 0.0, 0], [0.2, 0.2, 0]], dtype=np.float32)
+    assert face.crop_box(edge, 100, 100)[:2] == (0, 0)
