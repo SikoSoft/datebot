@@ -200,9 +200,12 @@ def _rated_rows(conn: sqlite3.Connection) -> list[sqlite3.Row]:
 
 def visual_labels(conn: sqlite3.Connection) -> dict[int, dict[str, str | None]]:
     """Visual labels from the stored photo embeddings (separate function so tests can replace the CLIP part)."""
-    from datebot import embed
+    from datebot import embed, face_traits
 
-    return attributes.profile_attributes(conn, embed.EMBED_ID)
+    labels = attributes.profile_attributes(conn, embed.EMBED_ID)
+    for pid, traits in face_traits.labels(conn).items():  # measured face geometry and face-crop traits (needs `datebot faces`)
+        labels.setdefault(pid, {}).update(traits)
+    return labels
 
 
 def build(conn: sqlite3.Connection, source: str | None = None,
@@ -338,8 +341,13 @@ def build(conn: sqlite3.Connection, source: str | None = None,
         covered_visual = sum(1 for i in ids if i in labels)
         if labels and covered_visual < n:
             visual_note = f"{n - covered_visual} rated profiles have no embedded photos yet (run: datebot embed)."
-        for g in attributes.GROUPS:
+        from datebot import face_traits
+
+        for g in attributes.GROUPS + face_traits.GROUPS:
             values = {i: labels[i].get(g.key) for i in ids if i in labels}
+            if g.key in face_traits.GROUP_KEYS:  # bands have a natural order, very low -> very high
+                add(f"vis-{g.key}", g.title, g.section, values, note=g.note, visual_card=True, order=list(g.labels))
+                continue
             if g.kind == "flag":
                 values = {i: ("shows it" if v == "yes" else "doesn't stand out") for i, v in values.items() if v}
                 add(f"vis-{g.key}", g.title, g.section if g.section != "Photos" else "Photo content", values,

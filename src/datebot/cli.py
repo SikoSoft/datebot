@@ -76,6 +76,49 @@ def faces() -> None:
         typer.secho("Face crops need CLIP to embed. Run: uv sync --extra embed", fg=typer.colors.YELLOW)
 
 
+def _face_effects(trained, top: int = 12) -> None:
+    typer.echo("Which facial traits pull your taste (standardised; + means more of the second word is liked):")
+    for r in trained.trait_effects()[:top]:
+        direction = f"{r['high']} over {r['low']}" if r["coef"] > 0 else f"{r['low']} over {r['high']}"
+        typer.echo(f"  {r['coef']:+.2f}  {r['title']}: prefers {direction}")
+
+
+@app.command("face-train")
+def face_train(name: str = typer.Option("default", help="Face model name.")) -> None:
+    """Train the face-only models (face-crop embedding + named traits) from your ratings."""
+    from datebot import face_model
+
+    with db.session() as conn:
+        try:
+            trained = face_model.train(conn, name)
+        except ValueError as e:
+            typer.secho(str(e), fg=typer.colors.RED)
+            raise typer.Exit(1)
+    cv = trained.cv_auc
+    typer.echo(f"Trained face models on {trained.n_samples} profiles ({trained.n_likes} likes)."
+               + (f" CV AUC: face crops {cv['embedding']:.2f}, traits {cv['traits']:.2f}." if cv else ""))
+    _face_effects(trained)
+
+
+@app.command("face-eval")
+def face_eval(repeats: int = typer.Option(3, min=1, help="Cross-validation repeats.")) -> None:
+    """Is the face a better predictor than the whole photo? Cross-validated AUC on the same profiles."""
+    from datebot import face_model
+
+    with db.session() as conn:
+        try:
+            result = face_model.compare(conn, repeats=repeats)
+            trained = face_model.train(conn, "eval-tmp")
+        except ValueError as e:
+            typer.secho(str(e), fg=typer.colors.RED)
+            raise typer.Exit(1)
+    face_model.reset("eval-tmp")
+    typer.echo(f"{result['n']} rated profiles with a measurable face ({result['likes']} likes). Out-of-fold AUC (0.5 = chance):")
+    for k, v in result["auc"].items():
+        typer.echo(f"  {k:34s} {v:.3f}")
+    _face_effects(trained)
+
+
 @app.command()
 def train(name: str = typer.Option("default", help="Model name; use different names to keep snapshots.")) -> None:
     """Train a model from your ratings."""
