@@ -366,3 +366,15 @@ Everything personal lives under `data/` (gitignored; override with `DATEBOT_HOME
 - [x] Auto-swipe with a confidence band (Tinder web; the middle band is left to you in the app)
 - [x] Review queue UI (audit the bot's swipes, feed back verdicts)
 - [x] Behaviour model (dwell, input kinematics and rhythm per score band; collection + distributions, not wired to any action)
+
+## Face analysis
+
+Needs the `face` extra: `uv sync --extra face` (plus `embed`). All local; only the ~4 MB MediaPipe model file is downloaded once.
+
+```bash
+datebot faces       # detect faces, store landmarks, embed face crops (several minutes on a big library)
+datebot face-train  # face-only models; prints which facial traits pull your taste
+datebot face-eval   # out-of-fold AUC: full photos vs face crops vs measured traits
+```
+
+Measured traits (jaw, brows, lips, eyes, nose, symmetry, a masculine/feminine composite) and CLIP face-crop traits appear in insights and the ideal page. Treat them as noisy: measurements are 2-D estimates from photos, and CLIP traits can reflect makeup or filters.
