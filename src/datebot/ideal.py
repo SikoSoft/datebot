@@ -23,7 +23,9 @@ MAX_ALSO = 2
 MAX_PERSONALITY = 10
 CANDIDATES = 60  # profiles returned per ranking
 MIN_MATCH_TRAITS = 3  # fewer detectable traits than this and a profile gets no match percentage
-LOOK_SECTIONS = ("Looks", "Body", "Details", "Style")  # face traits are NOT here: 39 near-baseline face picks swamped the match
+LOOK_SECTIONS = ("Looks", "Body", "Details", "Style")
+FACE_SECTIONS = ("Face", "Face (CLIP)")  # kept out of LOOK_SECTIONS: 39 near-baseline face picks swamped the match
+FACE_TOP = 4  # only the strongest few face traits count towards the ideal match, weighted by how far above baseline
 IGNORED_LABELS = {attributes.UNCLEAR, "not visible"}
 SHOWS = "shows it"
 LOAD = object()  # build(trained=LOAD): load the saved model; None means "no model"
@@ -153,11 +155,16 @@ def build(conn: sqlite3.Connection, source: str | None = None, fake_threshold: i
     baseline = data["summary"]["baseline"]
     cards = {c["id"]: c for c in data["cards"]}
 
-    looks, basics, undecided = [], [], []
+    looks, basics, undecided, face_all = [], [], [], []
     for card in data["cards"]:
         if card["visual"] and card["section"] in LOOK_SECTIONS:
             found = pick_for_card(card, baseline)
             (looks if found else undecided).append(_entry(card, found) if found else card["title"])
+        elif card["visual"] and card["section"] in FACE_SECTIONS:
+            found = pick_for_card(card, baseline)
+            if found and found["pick"]:
+                face_all.append(_entry(card, found))
+    face_looks = strongest_face(face_all, baseline)
     for card_id in ("age", "height"):
         if card_id in cards:
             found = pick_for_card(cards[card_id], baseline)
@@ -184,7 +191,7 @@ def build(conn: sqlite3.Connection, source: str | None = None, fake_threshold: i
     result = {
         "summary": {**{k: data["summary"][k] for k in ("rated", "likes", "baseline", "visual_covered", "visual_note")},
                     "min_n": MIN_N},
-        "looks": looks, "basics": basics, "undecided": undecided,
+        "looks": looks, "face_looks": face_looks, "basics": basics, "undecided": undecided,
         "personality": {"likes": likes[:MAX_PERSONALITY], "avoids": avoids[:MAX_PERSONALITY]},
         "description": describe(looks), "image_prompt": prompt, "negative_prompt": negative,
         "matches": [], "model_active": False,
@@ -194,7 +201,7 @@ def build(conn: sqlite3.Connection, source: str | None = None, fake_threshold: i
     result["model_active"] = trained is not None
     face_scores, result["face_effects"] = _face_scores(conn)
     result["face_model_active"] = bool(face_scores)
-    result["matches"] = rank_profiles(conn, looks, labels, trained, set(data["summary"]["fake"].get("ids", [])), source,
+    result["matches"] = rank_profiles(conn, looks + face_looks, labels, trained, set(data["summary"]["fake"].get("ids", [])), source,
                                       face_scores)
     return result
 
@@ -210,6 +217,18 @@ def _face_scores(conn: sqlite3.Connection) -> tuple[dict[int, dict[str, float]],
         return {}, []
 
 
+def strongest_face(entries: list[dict], baseline: float) -> list[dict]:
+    """The few clearest face picks, each with a weight: its lower-bound lift over your baseline relative to the best
+    one (so the strongest counts like an ordinary look, weaker ones less)."""
+    clear = [e for e in entries if e["pick"]["strength"] == "clear" and e["pick"]["lo"] > baseline]
+    clear.sort(key=lambda e: -(e["pick"]["lo"] - baseline))
+    top = clear[:FACE_TOP]
+    best = (top[0]["pick"]["lo"] - baseline) if top else 1.0
+    for e in top:
+        e["weight"] = round((e["pick"]["lo"] - baseline) / best, 3)
+    return top
+
+
 def rank_profiles(conn, looks: list[dict], labels: dict, trained, excluded: set[int], source: str | None,
                   face_scores: dict | None = None) -> list[dict]:
     face_scores = face_scores or {}
@@ -223,8 +242,13 @@ def rank_profiles(conn, looks: list[dict], labels: dict, trained, excluded: set[
         if pid in excluded or marks.get(pid) is True or (source and p.source != source):
             continue
         hit, miss = [], []
+        w_hit = w_known = 0.0
         for e in picks:
             ok = _matches(e, labels.get(pid, {}).get(e["key"]))
+            if ok is not None:
+                w = e.get("weight", 1.0)
+                w_known += w
+                w_hit += w if ok else 0.0
             if ok is True:
                 hit.append(f"{e['title']}: {e['pick']['label']}" if e["pick"]["label"] != SHOWS else e["title"])
             elif ok is False:
@@ -234,7 +258,7 @@ def rank_profiles(conn, looks: list[dict], labels: dict, trained, excluded: set[
                       "bot": auto.get(pid) if pid not in human else None,
                       "score": model.score_profile(conn, trained, pid) if trained else None,
                       "face": face_scores.get(pid, {}).get("embedding"), "face_traits": face_scores.get(pid, {}).get("traits"),
-                      "match": len(hit) / known if known >= MIN_MATCH_TRAITS else None,
+                      "match": w_hit / w_known if known >= MIN_MATCH_TRAITS and w_known else None,
                       "matched": hit, "missed": miss, "traits_known": known})
 
     def top(key):

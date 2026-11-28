@@ -161,3 +161,12 @@ def test_ideal_empty_database(tmp_path):
 
     r = ideal.build(db.connect(str(tmp_path / "e.db")), labels={}, trained=None)
     assert r["looks"] == [] and r["image_prompt"] == "" and r["matches"] == []
+
+
+def test_strongest_face_keeps_few_clear_picks_with_weights():
+    from datebot import ideal
+    def e(key, lo, strength="clear"):
+        return {"key": key, "pick": {"lo": lo, "strength": strength}}
+    top = ideal.strongest_face([e("a", 0.50), e("b", 0.40), e("c", 0.20), e("d", 0.45, "lean")] + [e(f"x{i}", 0.38) for i in range(5)], 0.3)
+    assert len(top) == ideal.FACE_TOP and top[0]["key"] == "a" and top[0]["weight"] == 1.0
+    assert top[1]["key"] == "b" and top[1]["weight"] == 0.5 and all(t["key"] != "d" for t in top)

@@ -65,7 +65,7 @@ async function load() {
 
 function traitBox(e) {
   const p = e.pick, b = el('div', 'trait ' + (p.strength || ''));
-  b.append(el('small', '', e.title + (e.visual ? ' (guess)' : '')));
+  b.append(el('small', '', e.title + (e.visual ? ' (guess)' : '') + (e.weight !== undefined ? ` · weight ${e.weight}` : '')));
   const pc = el('span', 'pct', pct(p.rate)); b.append(pc);
   b.append(el('b', '', p.label === 'shows it' ? 'yes' : p.label));
   const sub = [`n=${p.n}`, p.strength === 'lean' ? 'leaning, not certain' : 'clear'];
@@ -115,7 +115,7 @@ function render() {
   top.append(el('div', 'hint', `Built from ${s.rated} rated profiles (you liked ${pct(s.baseline)} of them). A value is only listed when at least ${s.min_n} profiles back it and your like rate for it is clearly or at least one standard error above your average. ${s.visual_note || ''}`));
   m.append(top);
 
-  const looks = data.looks.filter(e => e.pick), basics = data.basics.filter(e => e.pick);
+  const looks = [...data.looks, ...(data.face_looks || [])].filter(e => e.pick), basics = data.basics.filter(e => e.pick);
   if (looks.length || basics.length) {
     const p = el('div', 'panel'); p.append(el('h2', '', 'Breakdown'));
     p.append(el('div', 'hint', 'Percentage = the share of profiles with that trait you liked. Looks come from noisy CLIP photo guesses: directional, not facts.'));
