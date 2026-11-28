@@ -56,6 +56,21 @@ def embed() -> None:
 
 
 @app.command()
+def faces() -> None:
+    """Find faces in photos and store their landmarks (local MediaPipe; needs: uv sync --extra face)."""
+    from datebot import face
+
+    try:
+        with db.session() as conn:
+            n = face.scan_pending(conn, progress=lambda i, total: typer.echo(f"  {i}/{total} photos"))
+            status = db.face_status(conn, face.DETECTOR)
+    except ImportError:
+        typer.secho("Face detection needs MediaPipe. Run: uv sync --extra face", fg=typer.colors.RED)
+        raise typer.Exit(1)
+    typer.echo(f"Scanned {n} photo(s). {status['with_face']} of {status['scanned']} scanned photos have a face.")
+
+
+@app.command()
 def train(name: str = typer.Option("default", help="Model name; use different names to keep snapshots.")) -> None:
     """Train a model from your ratings."""
     from datebot.embed import EMBED_ID

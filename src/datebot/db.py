@@ -69,6 +69,28 @@ CREATE TABLE IF NOT EXISTS interactions (
     feature_version INTEGER NOT NULL
 );
 
+-- Face detection (see face.py). Landmarks are stored raw so every metric can be re-derived without re-detecting.
+CREATE TABLE IF NOT EXISTS face_scans (
+    photo_id INTEGER PRIMARY KEY REFERENCES photos(id) ON DELETE CASCADE,
+    detector TEXT NOT NULL,            -- which detector/version scanned it (a new one rescans)
+    n_faces INTEGER NOT NULL,          -- 0 = scanned, no face found (so it is not retried)
+    img_w INTEGER, img_h INTEGER,      -- pixel size of the (EXIF-corrected, possibly downscaled) image that was scanned
+    scanned_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE TABLE IF NOT EXISTS faces (
+    id INTEGER PRIMARY KEY,
+    photo_id INTEGER NOT NULL REFERENCES photos(id) ON DELETE CASCADE,
+    idx INTEGER NOT NULL,              -- 0 = the largest face in the photo
+    bbox TEXT NOT NULL,                -- JSON [x0, y0, x1, y1] in pixels of the scanned image
+    landmarks BLOB NOT NULL,           -- float32 (478, 3): x, y normalised to the image, z in x's scale
+    blendshapes TEXT NOT NULL DEFAULT '{}',  -- JSON {name: score}: smile, jaw open, brow down, blink, ...
+    transform TEXT,                    -- JSON 16 floats: the detector's head-pose matrix
+    crop_embedding BLOB,               -- float32 CLIP vector of the face crop
+    crop_embed_model TEXT,
+    UNIQUE (photo_id, idx)
+);
+
 CREATE INDEX IF NOT EXISTS idx_photos_profile ON photos(profile_id);
 CREATE INDEX IF NOT EXISTS idx_interactions_profile ON interactions(profile_id);
 CREATE INDEX IF NOT EXISTS idx_interactions_session ON interactions(session_id);
@@ -440,3 +462,56 @@ def text_embedding(conn: sqlite3.Connection, profile_id: int, model: str) -> np.
         (profile_id, _text_key(model)),
     ).fetchone()
     return None if row is None else np.frombuffer(row["text_embedding"], dtype=np.float32)
+
+
+# --- faces ---------------------------------------------------------------------------------------------
+
+
+def photos_missing_face_scan(conn: sqlite3.Connection, detector: str) -> list[tuple[int, str]]:
+    rows = conn.execute(
+        "SELECT p.id, p.path FROM photos p LEFT JOIN face_scans s ON s.photo_id = p.id "
+        "WHERE s.photo_id IS NULL OR s.detector != ? ORDER BY p.id", (detector,))
+    return [(r["id"], r["path"]) for r in rows]
+
+
+def save_face_scan(conn: sqlite3.Connection, photo_id: int, detector: str, img_size: tuple[int, int], faces: list[dict]) -> None:
+    """Replace what is stored for one photo. Each face: bbox, landmarks (478, 3), blendshapes, transform."""
+    conn.execute("DELETE FROM faces WHERE photo_id = ?", (photo_id,))
+    for i, f in enumerate(faces):
+        conn.execute(
+            "INSERT INTO faces (photo_id, idx, bbox, landmarks, blendshapes, transform) VALUES (?, ?, ?, ?, ?, ?)",
+            (photo_id, i, json.dumps(f["bbox"]), np.asarray(f["landmarks"], dtype=np.float32).tobytes(),
+             json.dumps(f.get("blendshapes", {})), json.dumps(f["transform"]) if f.get("transform") is not None else None))
+    conn.execute(
+        "INSERT INTO face_scans (photo_id, detector, n_faces, img_w, img_h) VALUES (?, ?, ?, ?, ?) "
+        "ON CONFLICT(photo_id) DO UPDATE SET detector = excluded.detector, n_faces = excluded.n_faces, "
+        "img_w = excluded.img_w, img_h = excluded.img_h, scanned_at = CURRENT_TIMESTAMP",
+        (photo_id, detector, len(faces), img_size[0], img_size[1]))
+
+
+def face_status(conn: sqlite3.Connection, detector: str) -> dict:
+    scanned, with_face = conn.execute(
+        "SELECT COUNT(*), COALESCE(SUM(n_faces > 0), 0) FROM face_scans WHERE detector = ?", (detector,)).fetchone()
+    total = conn.execute("SELECT COUNT(*) FROM photos").fetchone()[0]
+    return {"photos": total, "scanned": scanned, "with_face": with_face, "pending": total - scanned}
+
+
+def faces_missing_crop_embeddings(conn: sqlite3.Connection, model: str) -> list[sqlite3.Row]:
+    """Faces (with their photo path and scan size) that have no crop embedding from `model` yet."""
+    return conn.execute(
+        "SELECT f.id, f.bbox, f.landmarks, p.path, s.img_w, s.img_h FROM faces f "
+        "JOIN photos p ON p.id = f.photo_id JOIN face_scans s ON s.photo_id = f.photo_id "
+        "WHERE f.crop_embedding IS NULL OR f.crop_embed_model != ? ORDER BY f.id", (model,)).fetchall()
+
+
+def set_face_crop_embedding(conn: sqlite3.Connection, face_id: int, vec: np.ndarray, model: str) -> None:
+    conn.execute("UPDATE faces SET crop_embedding = ?, crop_embed_model = ? WHERE id = ?",
+                 (np.asarray(vec, dtype=np.float32).tobytes(), model, face_id))
+
+
+def faces_for_photos(conn: sqlite3.Connection) -> list[sqlite3.Row]:
+    """Every stored face with its profile, photo position and image size, oldest first."""
+    return conn.execute(
+        "SELECT f.id, f.photo_id, f.idx, f.bbox, f.landmarks, f.blendshapes, f.crop_embedding, f.crop_embed_model, "
+        "p.profile_id, p.position, s.img_w, s.img_h FROM faces f JOIN photos p ON p.id = f.photo_id "
+        "JOIN face_scans s ON s.photo_id = f.photo_id ORDER BY p.profile_id, p.position, f.idx").fetchall()
