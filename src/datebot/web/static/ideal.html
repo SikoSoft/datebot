@@ -92,6 +92,7 @@ function profCard(p) {
   info.append(name);
   const bits = [];
   if (p.score !== null) bits.push('model ' + Math.round(p.score));
+  if (p.face !== null && p.face !== undefined) bits.push('face ' + Math.round(p.face));
   if (p.match !== null) bits.push(`ideal ${pct(p.match)} (${p.matched.length}/${p.traits_known})`);
   const meta = el('div', 'hint'); meta.append(appIcon(p.source), bits.length ? ' · ' + bits.join(' · ') : '');
   info.append(meta);
@@ -133,6 +134,14 @@ function render() {
     m.append(p);
   }
 
+  if (data.face_effects && data.face_effects.length) {
+    const p = el('div', 'panel'); p.append(el('h2', '', 'What your taste in faces leans on'));
+    p.append(el('div', 'hint', 'Learned from the measured proportions and face-crop traits of the profiles you rated (standardised effect on your like odds, strongest first). Measurements come from landmarks, "CLIP" ones from a zero-shot read of the face crop; both are noisy, and CLIP axes can pick up styling (makeup, filters) rather than bone structure. Train with: datebot face-train.'));
+    const c = el('div', 'chips');
+    data.face_effects.forEach(r => c.append(el('span', 'chip ' + (r.coef > 0 ? 'up' : 'down'), `${r.title}: ${r.coef > 0 ? r.high : r.low} (${r.coef > 0 ? '+' : ''}${r.coef.toFixed(2)})`)));
+    p.append(c); m.append(p);
+  }
+
   if (data.image_prompt) {
     const p = el('div', 'panel'); p.append(el('h2', '', 'Prompt for an image generator'));
     p.append(el('div', 'hint', 'Claude cannot generate images. Paste this into an image model (Gemini/Imagen, GPT-image, Flux, Stable Diffusion). Nothing is sent from here. It will produce a generic composite, not a real person, and only uses the looks above.'));
@@ -143,7 +152,7 @@ function render() {
 
   const p = el('div', 'panel');
   p.append(el('h2', '', 'Closest profiles you have already seen'));
-  const sel = el('select'); [['match', 'Most ideal traits'], ['score', 'Highest model score']].forEach(([v, t]) => { const o = el('option', '', t); o.value = v; sel.append(o); });
+  const sel = el('select'); [['match', 'Most ideal traits'], ['score', 'Highest model score'], ...(data.face_model_active ? [['face', 'Best face score']] : [])].forEach(([v, t]) => { const o = el('option', '', t); o.value = v; sel.append(o); });
   sel.value = sortBy; sel.onchange = () => { sortBy = sel.value; render(); };
   p.append(el('div', 'hint', data.model_active ? 'Includes profiles you never rated. The model score needs a trained model; the ideal match counts how many picked looks the profile has, among the ones the detector could judge (at least 3).' : 'No trained model yet, so only the ideal match is shown (train one for model scores).'), sel);
   const list = data.matches.filter(x => x[sortBy] !== null).sort((a, b) => b[sortBy] - a[sortBy] || (b.score || 0) - (a.score || 0)).slice(0, 24);

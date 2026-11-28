@@ -15,7 +15,7 @@ from __future__ import annotations
 import sqlite3
 from pathlib import Path
 
-from datebot import attributes, db, insights, model
+from datebot import attributes, db, face_model, face_traits, insights, model
 
 MIN_N = 8  # profiles a value needs before it can be a pick
 LEAN_Z = 1.0
@@ -192,11 +192,27 @@ def build(conn: sqlite3.Connection, source: str | None = None, fake_threshold: i
     if trained is LOAD:
         trained = model.load(model_name)
     result["model_active"] = trained is not None
-    result["matches"] = rank_profiles(conn, looks, labels, trained, set(data["summary"]["fake"].get("ids", [])), source)
+    face_scores, result["face_effects"] = _face_scores(conn)
+    result["face_model_active"] = bool(face_scores)
+    result["matches"] = rank_profiles(conn, looks, labels, trained, set(data["summary"]["fake"].get("ids", [])), source,
+                                      face_scores)
     return result
 
 
-def rank_profiles(conn, looks: list[dict], labels: dict, trained, excluded: set[int], source: str | None) -> list[dict]:
+def _face_scores(conn: sqlite3.Connection) -> tuple[dict[int, dict[str, float]], list[dict]]:
+    """Face-only scores per profile and the strongest facial-trait effects ({}, [] until `datebot face-train` ran)."""
+    try:
+        trained = face_model.load()
+        if trained is None:
+            return {}, []
+        return face_model.scores(trained, face_traits.profile_faces(conn)), trained.trait_effects()[:10]
+    except ImportError:
+        return {}, []
+
+
+def rank_profiles(conn, looks: list[dict], labels: dict, trained, excluded: set[int], source: str | None,
+                  face_scores: dict | None = None) -> list[dict]:
+    face_scores = face_scores or {}
     picks = [e for e in looks if e["pick"]]
     human = db.latest_ratings(conn)
     auto = db.auto_swiped_ids(conn)
@@ -217,13 +233,14 @@ def rank_profiles(conn, looks: list[dict], labels: dict, trained, excluded: set[
         items.append({"id": pid, "name": p.name, "age": p.age, "source": p.source, "yours": human.get(pid),
                       "bot": auto.get(pid) if pid not in human else None,
                       "score": model.score_profile(conn, trained, pid) if trained else None,
+                      "face": face_scores.get(pid, {}).get("embedding"), "face_traits": face_scores.get(pid, {}).get("traits"),
                       "match": len(hit) / known if known >= MIN_MATCH_TRAITS else None,
                       "matched": hit, "missed": miss, "traits_known": known})
 
     def top(key):
         return sorted((i for i in items if i[key] is not None), key=lambda i: (-i[key], -(i["score"] or 0)))[:CANDIDATES]
 
-    chosen = {i["id"]: i for i in top("score") + top("match")}
+    chosen = {i["id"]: i for i in top("score") + top("match") + top("face")}
     for i in chosen.values():
         i["photos"] = [f"/photos/{Path(x).name}" for x in db.photo_paths(conn, i["id"])][:4]
     return list(chosen.values())
