@@ -14,15 +14,16 @@ def bands_from_eval(conn, like_precision: float, pass_precision: float) -> Bands
 
 
 def make_assess(trained, f: filters.Filters, source: str = "tinder"):
-    """Return assess(external_id) -> (score, hard-filter reason), embedding the profile on first sight."""
+    """Return assess(external_id) -> (score, hard-filter reason, photo count), embedding the profile on first sight."""
 
     def assess(external_id: str):
         with db.session() as conn:
             pid = db.find_profile_id(conn, source, external_id)
             if pid is None:
-                return None, None
+                return None, None, None
             embed.embed_pending(conn)
             reason = filters.check(db.get_profile(conn, pid), f)
-            return model.score_profile(conn, trained, pid), reason
+            n_photos = conn.execute("SELECT COUNT(*) FROM photos WHERE profile_id=?", (pid,)).fetchone()[0]
+            return model.score_profile(conn, trained, pid), reason, n_photos
 
     return assess

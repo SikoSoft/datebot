@@ -318,7 +318,8 @@ Every number comes from profiles the model was *not* trained on (cross-validatio
 - **Auto-swipe bands:** the score cut-offs where it is, say, 90% right on likes and 95% right on passes, how many
   profiles that decides, and how many of your real likes an auto-pass band would have lost. Everything between the
   bands is meant for your review queue. These are estimated on the same ratings, so they are optimistic: re-check
-  as you rate more. Tune with `--like-precision` and `--pass-precision`.
+  as you rate more. Tune with `--like-precision` and `--pass-precision`. Auto-swipe never auto-passes a profile with
+  a single photo on score alone (too thin a basis; it goes to you instead). Deal-breaker rules still pass it.
 - **Biggest surprises:** your likes it scored lowest and passes it scored highest. Either blind spots or ratings to reconsider.
 
 With under about 50 ratings the report warns that results are rough.

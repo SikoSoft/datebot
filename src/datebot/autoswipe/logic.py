@@ -30,8 +30,15 @@ class Decision:
     score: float | None = None
 
 
-def decide(score: float | None, bands: Bands, filter_reason: str | None = None, filters_pass: bool = True) -> Decision:
-    """Turn a model score (and any hard-filter rejection) into an action. Anything unclear is left to a human."""
+MIN_PHOTOS_TO_PASS = 2  # a score from a single photo is too thin to reject someone on
+
+
+def decide(score: float | None, bands: Bands, filter_reason: str | None = None, filters_pass: bool = True,
+           n_photos: int | None = None) -> Decision:
+    """Turn a model score (and any hard-filter rejection) into an action. Anything unclear is left to a human.
+
+    A low score alone never auto-passes a profile with fewer than MIN_PHOTOS_TO_PASS photos (`n_photos` None means
+    unknown, which does not restrict). Deal-breaker rules still pass it, and high scores still like it."""
     if filter_reason and filters_pass:
         return Decision("pass", f"deal-breaker: {filter_reason}", score)
     if score is None:
@@ -39,6 +46,8 @@ def decide(score: float | None, bands: Bands, filter_reason: str | None = None, 
     if bands.like_at is not None and score >= bands.like_at:
         return Decision("like", f"score {score:.0f} >= {bands.like_at:.0f}", score)
     if bands.pass_at is not None and score <= bands.pass_at:
+        if n_photos is not None and n_photos < MIN_PHOTOS_TO_PASS:
+            return Decision("human", f"low score {score:.0f} but only {n_photos} photo(s): too thin to auto-pass", score)
         return Decision("pass", f"score {score:.0f} <= {bands.pass_at:.0f}", score)
     return Decision("human", f"uncertain (score {score:.0f})", score)
 

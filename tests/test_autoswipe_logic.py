@@ -92,3 +92,13 @@ def test_governor_enforces_delay_run_cap_and_daily_cap():
     assert e.ready()
     e.record()
     assert e.exhausted and "daily" in e.exhausted
+
+
+def test_a_single_photo_profile_is_never_auto_passed_on_score_alone():
+    b = Bands(like_at=80, pass_at=20)
+    d = decide(5, b, n_photos=1)
+    assert d.action == "human" and "1 photo" in d.reason
+    assert decide(5, b, n_photos=2).action == "pass"
+    assert decide(5, b, n_photos=None).action == "pass"  # unknown count: no restriction
+    assert decide(95, b, n_photos=1).action == "like"  # high scores still like
+    assert decide(5, b, filter_reason="age 19 < 21", n_photos=1).action == "pass"  # deal-breakers still pass

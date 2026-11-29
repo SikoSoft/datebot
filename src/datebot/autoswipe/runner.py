@@ -83,8 +83,9 @@ class AutoSwiper:
             self.names[p.external_id] = p.name or p.external_id
             if p.external_id not in self.decisions:
                 try:
-                    score, reason = self.assess(p.external_id)
-                    self.decisions[p.external_id] = decide(score, self.bands, reason, self.filters_pass)
+                    score, reason, *rest = self.assess(p.external_id)  # an optional third value: how many photos
+                    self.decisions[p.external_id] = decide(score, self.bands, reason, self.filters_pass,
+                                                           rest[0] if rest else None)
                 except Exception as e:  # a scoring problem must never turn into a swipe
                     self.decisions[p.external_id] = Decision("human", f"scoring failed: {type(e).__name__}: {e}")
 
