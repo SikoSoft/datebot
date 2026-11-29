@@ -21,6 +21,7 @@ window.appIcon = source => {
     ['/', 'Rate'],
     ['/review', 'Review'],
     ['/browse', 'Browse'],
+    ['/surprises', 'Surprises'],
     ['/insights', 'Insights'],
     ['/wants', 'Wants'],
     ['/ideal', 'Ideal'],

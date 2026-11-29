@@ -254,3 +254,33 @@ def test_behavior_page_and_untrained_endpoint(client):
 def test_behavior_endpoint_lists_sources_and_accepts_a_source(client):
     assert client.get("/api/behavior", params={"name": "tinder"}).json()["sources"] == []
     assert client.post("/api/behavior/train", params={"name": "tinder", "source": "tinder"}).status_code == 400
+
+
+def test_surprises_page_and_endpoint(client, monkeypatch):
+    import numpy as np
+
+    from datebot import db, embed, evaluate, face_crops
+
+    monkeypatch.setattr(face_crops, "crop_vectors", lambda conn, fresh=False: {})
+    assert client.get("/surprises").status_code == 200
+    assert client.get("/api/surprises").status_code == 400  # nothing rated yet
+    with db.session() as conn:
+        rng = np.random.default_rng(0)
+        for i in range(40):
+            liked = i % 2 == 0
+            pid = db.add_profile(conn, "manual", [f"{i}.jpg"], name=f"P{i}")
+            (photo_id,) = conn.execute("SELECT id FROM photos WHERE profile_id=?", (pid,)).fetchone()
+            db.set_embedding(conn, photo_id, (1 if liked else -1) * np.ones(8) + rng.normal(0, 1.5, 8), embed.EMBED_ID)
+            db.add_rating(conn, pid, liked)
+    r = client.get("/api/surprises?limit=5").json()
+    assert len(r["liked"]) == 5 and len(r["passed"]) == 5 and r["n"] == 40
+    assert all(p["yours"] is True and p["was"] is True for p in r["liked"])
+    assert all(p["yours"] is False for p in r["passed"])
+    assert r["liked"][0]["score"] <= r["liked"][-1]["score"]  # lowest-scored like first
+    # changing a rating shows up as was != yours without recomputing; refresh recomputes
+    pid = r["liked"][0]["id"]
+    client.post("/api/rate", json={"profile_id": pid, "liked": False})
+    again = {p["id"]: p for p in client.get("/api/surprises?limit=5").json()["liked"]}
+    assert again[pid]["was"] is True and again[pid]["yours"] is False
+    fresh = client.get("/api/surprises?limit=5&refresh=true").json()
+    assert pid not in {p["id"] for p in fresh["liked"]}

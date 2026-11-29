@@ -1,0 +1,157 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Datebot surprises</title>
+<style>
+  :root { --bg:#f6f5f3; --fg:#1d1d1f; --card:#fff; --muted:#6e6e73; --like:#1f9d55; --pass:#d64545; --line:#e3e1dd; --accent:#3b6fd4; }
+  @media (prefers-color-scheme: dark) { :root { --bg:#121212; --fg:#f2f2f2; --card:#1e1e1e; --muted:#9a9aa0; --line:#2e2e2e; } }
+  * { box-sizing: border-box; }
+  body { margin:0; background:var(--bg); color:var(--fg); font:15px/1.4 system-ui, sans-serif; }
+  header { display:flex; flex-wrap:wrap; gap:12px; align-items:center; justify-content:space-between; padding:12px 16px; border-bottom:1px solid var(--line); }
+  header h1 { font-size:17px; margin:0; }
+  a.sm, button.sm { padding:7px 12px; border:1px solid var(--line); background:var(--card); color:var(--fg); border-radius:8px; cursor:pointer; font-size:13px; text-decoration:none; }
+  button.sm[aria-pressed=true] { border-color:var(--fg); font-weight:600; }
+  button.sm:disabled { opacity:.5; cursor:default; }
+  main { max-width:780px; margin:16px auto; padding:0 16px; }
+  .hint { color:var(--muted); font-size:13px; }
+  .tabs { display:flex; flex-wrap:wrap; gap:8px; margin:12px 0; align-items:center; }
+  .banner { background:var(--card); border:1px solid var(--line); border-left:4px solid var(--accent); border-radius:8px; padding:10px 12px; margin:10px 0; font-size:13px; }
+  .item { display:flex; gap:12px; background:var(--card); border:1px solid var(--line); border-radius:12px; padding:10px; margin-bottom:10px; }
+  .item.changed { border-color:var(--accent); }
+  .thumbs { display:flex; gap:4px; flex:none; }
+  .thumbs img { width:84px; height:112px; object-fit:cover; border-radius:8px; background:#000; cursor:zoom-in; }
+  .body { flex:1; min-width:0; }
+  .body h3 { margin:0; font-size:16px; }
+  .body p { margin:4px 0; color:var(--muted); font-size:13px; overflow-wrap:anywhere; }
+  .tag { display:inline-block; padding:1px 9px; border-radius:99px; font-size:12px; font-weight:600; color:#fff; }
+  .tag.like { background:var(--like); } .tag.pass { background:var(--pass); }
+  .row { display:flex; flex-wrap:wrap; gap:8px; margin-top:6px; align-items:center; }
+  .empty { padding:40px 16px; text-align:center; color:var(--muted); }
+  @media (max-width:560px) { .thumbs img:nth-child(n+3) { display:none; } }
+</style>
+</head>
+<body>
+<script src="/static/nav.js"></script>
+<header>
+  <h1>Surprises</h1>
+  <div id="summary" class="hint"></div>
+</header>
+<main>
+  <div class="hint">The profiles where the model and your rating disagree most. The model's number is what it guessed <em>without</em>
+    having seen your rating of that profile. If you still stand by a rating, leave it: it is just something the model has not learned.
+    If you would answer differently today, change it here.</div>
+  <div class="tabs">
+    <button class="sm" id="tabLiked" aria-pressed="true"></button>
+    <button class="sm" id="tabPassed" aria-pressed="false"></button>
+    <button class="sm" id="recalc" title="Recompute the model's scores from your current ratings (takes a little while)">Recalculate</button>
+    <button class="sm" id="retrain" title="Retrain the model on your current ratings, then recalculate">Retrain + recalculate</button>
+  </div>
+  <div id="banner"></div>
+  <div id="list"></div>
+  <div id="msg" class="hint"></div>
+</main>
+<script>
+const $ = id => document.getElementById(id);
+let data = null, tab = 'liked';
+
+const api = async (path, opts = {}) => {
+  const r = await fetch(path, opts);
+  const body = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(body.detail || r.statusText);
+  return body;
+};
+const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text !== undefined) e.textContent = text; return e; };
+const button = (label, onclick) => { const b = el('button', 'sm', label); b.onclick = onclick; return b; };
+const changedCount = () => [...data.liked, ...data.passed].filter(p => p.yours !== p.was).length;
+
+async function rate(p, liked) {
+  try {
+    await api('/api/rate', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ profile_id: p.id, liked }) });
+    p.yours = liked;  // update in place: the scores are only recomputed on request, so the list does not jump around
+    render();
+  } catch (e) { $('msg').textContent = e.message; }
+}
+
+function item(p, kind) {
+  const changed = p.yours !== p.was;
+  const box = el('div', 'item' + (changed ? ' changed' : ''));
+  const thumbs = el('div', 'thumbs');
+  p.photos.forEach(src => { const i = el('img'); i.src = src; i.alt = ''; i.loading = 'lazy'; i.onclick = () => window.open(src, '_blank'); thumbs.append(i); });
+  const body = el('div', 'body');
+  const h = el('h3');
+  const link = el('a', null, `${p.name || 'Unnamed'}${p.age ? ', ' + p.age : ''}`);
+  link.href = '/browse#' + p.id; link.style.color = 'inherit'; link.title = 'Open in Browse';
+  h.append(link);
+  body.append(h);
+  const meta = el('div', 'hint', `#${p.id} · `);
+  meta.append(appIcon(p.source), ` · model said ${Math.round(p.score)}/100 · ${p.photos_total} photo${p.photos_total === 1 ? '' : 's'}`);
+  if (p.url) { const a = el('a'); a.append(' · open in ', appIcon(p.source), ' ↗'); a.href = p.url; a.target = '_blank'; a.rel = 'noopener noreferrer'; meta.append(a); }
+  body.append(meta);
+  body.append(renderDetails(p.details, true));
+  if (p.bio) body.append(el('p', null, p.bio.length > 220 ? p.bio.slice(0, 220) + '…' : p.bio));
+  const row = el('div', 'row');
+  row.append(el('span', 'tag ' + (p.yours ? 'like' : 'pass'), p.yours ? 'You like' : 'You pass'));
+  if (changed) {
+    row.append(el('span', 'hint', `was: ${p.was ? 'like' : 'pass'}`));
+    row.append(button('Undo', () => rate(p, p.was)));
+  } else {
+    row.append(button(p.yours ? '✕ Change to pass' : '♥ Change to like', () => rate(p, !p.yours)));
+  }
+  body.append(row);
+  box.append(thumbs, body);
+  return box;
+}
+
+function render() {
+  const list = $('list');
+  list.replaceChildren();
+  $('tabLiked').textContent = `You liked, model scored low (${data.liked.length})`;
+  $('tabPassed').textContent = `You passed, model scored high (${data.passed.length})`;
+  $('summary').textContent = `from ${data.n} ratings · calculated ${new Date(data.computed_at).toLocaleString()}`;
+  const n = changedCount(), banner = $('banner');
+  banner.replaceChildren();
+  if (n) {
+    const b = el('div', 'banner');
+    b.append(`You changed ${n} rating${n === 1 ? '' : 's'} here. Use `, el('strong', null, 'Retrain + recalculate'), ' to teach the model and refresh this list.');
+    banner.append(b);
+  } else if (data.behind > 0) {
+    banner.append(el('div', 'banner', `${data.behind} rating${data.behind === 1 ? ' is' : 's are'} newer than the trained model.`));
+  }
+  const items = data[tab];
+  if (!items.length) { list.append(el('div', 'empty', 'Nothing here.')); return; }
+  items.forEach(p => list.append(item(p, tab)));
+}
+
+function setTab(t) {
+  tab = t;
+  $('tabLiked').setAttribute('aria-pressed', t === 'liked');
+  $('tabPassed').setAttribute('aria-pressed', t === 'passed');
+  if (data) render();
+}
+$('tabLiked').onclick = () => setTab('liked');
+$('tabPassed').onclick = () => setTab('passed');
+
+async function load(refresh) {
+  const busy = [$('recalc'), $('retrain')];
+  busy.forEach(b => b.disabled = true);
+  $('msg').textContent = refresh || !data ? 'Calculating (this can take a minute)…' : '';
+  try {
+    data = await api('/api/surprises?refresh=' + (refresh ? 'true' : 'false'));
+    $('msg').textContent = '';
+    render();
+  } catch (e) { $('msg').textContent = e.message; }
+  busy.forEach(b => b.disabled = false);
+}
+$('recalc').onclick = () => load(true);
+$('retrain').onclick = async () => {
+  $('retrain').disabled = $('recalc').disabled = true;
+  $('msg').textContent = 'Retraining…';
+  try { await api('/api/train', { method: 'POST' }); } catch (e) { $('msg').textContent = e.message; $('retrain').disabled = $('recalc').disabled = false; return; }
+  load(true);
+};
+load(false);
+</script>
+</body>
+</html>

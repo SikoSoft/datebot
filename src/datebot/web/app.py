@@ -46,6 +46,31 @@ def maybe_retrain(behind: int | None, model_name: str = "default") -> bool:
 
 SEARCH_MIN_CHARS = 3
 
+# Cross-validated scores for the Surprises page. Computing them takes a while, so they are kept until the user asks to
+# recalculate; the lock also stops two of these jobs running at once.
+_surprise_lock = threading.Lock()
+_surprise_cache: dict = {"computed": None}
+
+
+def _surprise_scores(conn, refresh: bool) -> dict:
+    """{ids, y, oof, at, n}: every rated profile's blended out-of-fold score, i.e. what the model said about it
+    without having seen your rating. Raises ValueError when there are too few ratings."""
+    from datetime import datetime, timezone
+
+    from datebot import embed, evaluate
+
+    with _surprise_lock:
+        if _surprise_cache["computed"] is not None and not refresh:
+            return _surprise_cache["computed"]
+        ids, X, y = model.training_data(conn, embed.EMBED_ID)
+        if len(y) == 0:
+            raise ValueError("No rated profiles with embeddings yet.")
+        evaluate.check_enough(y)
+        oof, _ = evaluate.blended_oof(conn, ids, y, evaluate.oof_scores(X, y))
+        _surprise_cache["computed"] = {"ids": ids, "y": y, "oof": oof, "n": len(y),
+                                       "at": datetime.now(timezone.utc).isoformat()}
+        return _surprise_cache["computed"]
+
 
 def _texts(value):
     """Every string and number saved anywhere in a profile's `extra` JSON (values only, nested too)."""
@@ -100,6 +125,7 @@ def _card(conn, pid: int, score: float | None) -> dict:
 
 def create_app() -> FastAPI:
     app = FastAPI(title="datebot")
+    _surprise_cache["computed"] = None  # a fresh app never reuses another app's cross-validated scores
     app.mount("/static", StaticFiles(directory=str(STATIC)), name="static")
     app.mount("/photos", StaticFiles(directory=str(config.photos_dir())), name="photos")
 
@@ -224,6 +250,36 @@ def create_app() -> FastAPI:
     @app.get("/browse")
     def browse_page():
         return FileResponse(STATIC / "browse.html")
+
+    @app.get("/api/surprises")
+    def surprises(limit: int = 40, refresh: bool = False):
+        """Where the model and your ratings disagree most, both ways. Scores are out-of-fold (the model had not seen
+        that rating). `refresh` recomputes them; otherwise the last result is reused (a rating changed since is
+        reported per profile as `was` vs `yours`)."""
+        from datebot import evaluate
+
+        limit = max(1, min(limit, 200))
+        with db.session() as conn:
+            try:
+                data = _surprise_scores(conn, refresh)
+            except ValueError as e:
+                raise HTTPException(400, str(e))
+            human = db.latest_ratings(conn)
+            was = dict(zip(data["ids"], (bool(v) for v in data["y"])))
+
+            def entry(sp) -> dict:
+                c = _card(conn, sp.profile_id, sp.score)
+                c["photos_total"] = len(c["photos"])
+                c["photos"] = c["photos"][:4]
+                return {**c, "was": was[sp.profile_id], "yours": human.get(sp.profile_id)}
+
+            found = evaluate.surprises(data["ids"], data["y"], data["oof"], k=limit)
+            return {"liked": [entry(x) for x in found if x.liked], "passed": [entry(x) for x in found if not x.liked],
+                    "n": data["n"], "computed_at": data["at"], "behind": model.ratings_behind(conn, model.load())}
+
+    @app.get("/surprises")
+    def surprises_page():
+        return FileResponse(STATIC / "surprises.html")
 
     @app.get("/api/insights")
     def get_insights(source: str | None = None, fake_threshold: int | None = None):
