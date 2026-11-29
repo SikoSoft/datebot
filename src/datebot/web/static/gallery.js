@@ -1,8 +1,8 @@
 // Reusable photo gallery overlay. Add `<script src="/static/gallery.js"></script>`, then either
 //   openGallery(srcs, startIndex)   open the overlay on a list of image URLs, or
 //   galleryImg(srcs, index)         an <img> thumbnail that opens the overlay at that photo when clicked.
-// Close with the button, Esc or a click on the backdrop; navigate with the arrows, ← / → or swipe-free clicks.
-// Arrows only show when there is another photo in that direction.
+// Close with the button, Esc or a click on the backdrop; navigate with the arrows, ← / → or the arrow buttons.
+// Navigation wraps around; the arrows are hidden when there is only one photo.
 (() => {
   const css = `
   #gal { position:fixed; inset:0; z-index:100; display:flex; align-items:center; justify-content:center; background:rgba(0,0,0,.88); }
@@ -37,11 +37,10 @@
     const count = mk('div', 'gcount');
     const show = n => {
       i = n; img.src = srcs[i];
-      prev.style.display = i > 0 ? '' : 'none';
-      next.style.display = i < srcs.length - 1 ? '' : 'none';
+      prev.style.display = next.style.display = srcs.length > 1 ? '' : 'none';  // wraps around, so shown whenever there is more than one
       count.textContent = srcs.length > 1 ? `${i + 1} / ${srcs.length}` : '';
     };
-    const step = d => { if (i + d >= 0 && i + d < srcs.length) show(i + d); };
+    const step = d => { if (srcs.length > 1) show((i + d + srcs.length) % srcs.length); };
     closeBtn.onclick = close;
     prev.onclick = e => { e.stopPropagation(); step(-1); };
     next.onclick = e => { e.stopPropagation(); step(1); };
