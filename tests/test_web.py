@@ -134,6 +134,16 @@ def test_fake_endpoint_marks_passes_and_undo_clears(client):
     assert client.post("/api/fake", json={"profile_id": 999999, "is_fake": True}).status_code == 404
 
 
+def test_browse_search_is_partial_case_insensitive_and_needs_three_chars(client):
+    a = client.post("/api/profiles", files=[("photos", ("a.png", png(), "image/png"))],
+                    data={"name": "Annabelle", "bio": "Loves SURFING"}).json()["id"]
+    client.post("/api/profiles", files=[("photos", ("b.png", png(), "image/png"))], data={"name": "Bob"})
+    ids = lambda q: client.get("/api/browse/search", params={"q": q}).json()["ids"]
+    assert ids("ann") == [a] and ids("NABE") == [a] and ids("xyz") == []
+    assert ids("surf") == [a]   # bio, partial
+    assert ids("an") == [] and ids("") == []   # under 3 characters matches nothing
+
+
 def test_browse_lists_profiles_without_rating_anything(client):
     assert client.get("/api/browse").json()["items"] == []
     r = client.post("/api/profiles", files=[("photos", ("a.png", png(), "image/png"))], data={"name": "Ann"})

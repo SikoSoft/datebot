@@ -62,6 +62,7 @@
       <option value="unrated">Unrated</option><option value="liked">You liked</option><option value="passed">You passed</option>
     </select>
     <select id="source"><option value="">All apps</option></select>
+    <input id="q" type="search" placeholder="Search (3+ letters)" autocomplete="off" style="width:170px">
     <input id="jump" type="number" min="1" placeholder="Go to #" style="width:90px">
   </div>
   <div class="hint">Open a profile directly with /browse#ID. Nothing here rates or changes anything. ← / → (or J / K) move between profiles. Click a photo to enlarge it.</div>
@@ -72,7 +73,7 @@
 </main>
 <script>
 const $ = id => document.getElementById(id);
-let all = [], list = [], idx = 0, modelActive = false;
+let all = [], list = [], idx = 0, modelActive = false, matches = null;  // matches: Set of ids from the search, or null when not searching
 
 const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text !== undefined) e.textContent = text; return e; };
 const api = async path => { const r = await fetch(path); const b = await r.json().catch(() => ({})); if (!r.ok) throw new Error(b.detail || r.statusText); return b; };
@@ -82,7 +83,7 @@ function gap(i) { return i.score == null || i.yours == null ? -1 : Math.abs(i.sc
 function apply() {
   const state = $('state').value, src = $('source').value, sort = $('sort').value;
   list = all.filter(i =>
-    (!src || i.source === src) &&
+    (!src || i.source === src) && (!matches || matches.has(i.id)) &&
     (state === 'all' || (state === 'rated' && i.yours != null) || (state === 'unrated' && i.yours == null) ||
      (state === 'liked' && i.yours === true) || (state === 'passed' && i.yours === false)));
   const by = {
@@ -165,6 +166,21 @@ $('prev').onclick = () => step(-1);
 $('next').onclick = () => step(1);
 $('jump').onchange = () => { const n = parseInt($('jump').value, 10); if (n >= 1 && n <= list.length) { idx = n - 1; show(); } };
 for (const id of ['sort', 'state', 'source']) $(id).onchange = () => { history.replaceState(null, '', location.pathname); apply(); };
+let searchTimer = 0, searchSeq = 0;
+$('q').oninput = () => {
+  clearTimeout(searchTimer);
+  searchTimer = setTimeout(async () => {
+    const q = $('q').value.trim(), seq = ++searchSeq;
+    if (q.length < 3) { if (matches) { matches = null; history.replaceState(null, '', location.pathname); apply(); } return; }
+    try {
+      const d = await api('/api/browse/search?q=' + encodeURIComponent(q));
+      if (seq !== searchSeq) return;  // a newer keystroke superseded this one
+      matches = new Set(d.ids);
+      history.replaceState(null, '', location.pathname);
+      apply();
+    } catch (e) { $('view').replaceChildren(el('div', 'hint', e.message)); }
+  }, 250);
+};
 document.addEventListener('keydown', e => {
   if ($('lb').classList.contains('open')) {
     if (e.key === 'Escape') closeLb();

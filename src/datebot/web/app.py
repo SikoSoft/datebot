@@ -44,6 +44,21 @@ def maybe_retrain(behind: int | None, model_name: str = "default") -> bool:
     return True
 
 
+SEARCH_MIN_CHARS = 3
+
+
+def _texts(value):
+    """Every string and number saved anywhere in a profile's `extra` JSON (values only, nested too)."""
+    if isinstance(value, dict):
+        for v in value.values():
+            yield from _texts(v)
+    elif isinstance(value, (list, tuple)):
+        for v in value:
+            yield from _texts(v)
+    elif isinstance(value, (str, int, float)) and not isinstance(value, bool):
+        yield value
+
+
 class RateBody(BaseModel):
     profile_id: int
     liked: bool
@@ -173,6 +188,22 @@ def create_app() -> FastAPI:
                 items.append({"id": pid, "name": p.name, "age": p.age, "source": p.source, "yours": human.get(pid),
                               "score": model.score_profile(conn, trained, pid) if trained else None})
             return {"items": items, "model_active": trained is not None, "sources": sorted({i["source"] for i in items})}
+
+    @app.get("/api/browse/search")
+    def browse_search(q: str = ""):
+        """Ids of saved profiles whose name, age, app, bio or any saved text field contains q (case-insensitive,
+        partial). Fewer than SEARCH_MIN_CHARS characters matches nothing (the page then shows everyone)."""
+        needle = q.strip().casefold()
+        if len(needle) < SEARCH_MIN_CHARS:
+            return {"ids": []}
+        with db.session() as conn:
+            ids = []
+            for (pid,) in conn.execute("SELECT id FROM profiles ORDER BY id").fetchall():
+                p = db.get_profile(conn, pid)
+                parts = [p.name, p.age, p.source, p.bio, *_texts(p.extra)]
+                if any(needle in str(x).casefold() for x in parts if x not in (None, "")):
+                    ids.append(pid)
+            return {"ids": ids}
 
     @app.get("/api/browse/{profile_id}")
     def browse_profile(profile_id: int, model_name: str = "default"):
