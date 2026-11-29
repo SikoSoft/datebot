@@ -1,11 +1,12 @@
 // Reusable photo gallery overlay. Add `<script src="/static/gallery.js"></script>`, then either
 //   openGallery(srcs, startIndex)   open the overlay on a list of image URLs, or
 //   galleryImg(srcs, index)         an <img> thumbnail that opens the overlay at that photo when clicked.
-// Close with the button, Esc or a click on the backdrop; navigate with the arrows, ← / → or the arrow buttons.
+// Close with the button, Esc or a click on the backdrop; navigate with the arrows, ← / → the arrow buttons, or a left/right swipe on touch screens.
 // Navigation wraps around; the arrows are hidden when there is only one photo.
 (() => {
   const css = `
   #gal { position:fixed; inset:0; z-index:100; display:flex; align-items:center; justify-content:center; background:rgba(0,0,0,.88); }
+  #gal { touch-action:pan-y; }
   #gal img { max-width:92vw; max-height:90vh; object-fit:contain; border-radius:6px; user-select:none; }
   #gal button { position:absolute; border:0; background:rgba(255,255,255,.16); color:#fff; cursor:pointer; border-radius:99px;
     width:44px; height:44px; font:26px/1 system-ui, sans-serif; display:flex; align-items:center; justify-content:center; }
@@ -45,6 +46,15 @@
     prev.onclick = e => { e.stopPropagation(); step(-1); };
     next.onclick = e => { e.stopPropagation(); step(1); };
     overlay.onclick = e => { if (e.target === overlay) close(); };
+    // Touch: a mostly-horizontal swipe of 40px+ changes photo (left swipe = next, right swipe = previous).
+    let t0 = null;
+    overlay.addEventListener('touchstart', e => { t0 = e.touches.length === 1 ? { x: e.touches[0].clientX, y: e.touches[0].clientY } : null; }, { passive: true });
+    overlay.addEventListener('touchend', e => {
+      if (!t0) return;
+      const t = e.changedTouches[0], dx = t.clientX - t0.x, dy = t.clientY - t0.y;
+      t0 = null;
+      if (Math.abs(dx) >= 40 && Math.abs(dx) > 1.5 * Math.abs(dy)) step(dx < 0 ? 1 : -1);
+    }, { passive: true });
     onKey = e => {
       if (e.key === 'Escape') close();
       else if (e.key === 'ArrowLeft') step(-1);
