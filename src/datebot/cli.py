@@ -243,13 +243,26 @@ def stats() -> None:
 
 
 @app.command()
-def ui(host: str = "127.0.0.1", port: int = 8000) -> None:
+def ui(
+    host: str = "127.0.0.1",
+    port: int = 8000,
+    reload: bool = typer.Option(False, "--reload", help="Restart the server when code under src/datebot changes (dev)."),
+) -> None:
     """Start the local rating UI (needs the `ui` extra: uv sync --extra ui)."""
     import uvicorn
 
+    typer.echo(f"Rating UI at http://{host}:{port}" + (" (auto-reload on code changes)" if reload else ""))
+    if reload:
+        from pathlib import Path
+
+        uvicorn.run(
+            "datebot.web.app:create_app", factory=True, host=host, port=port, log_level="warning",
+            reload=True, reload_dirs=[str(Path(__file__).resolve().parent)],
+            reload_includes=["*.py", "*.html", "*.js"],
+        )
+        return
     from datebot.web.app import create_app
 
-    typer.echo(f"Rating UI at http://{host}:{port}")
     uvicorn.run(create_app(), host=host, port=port, log_level="warning")
 
 

@@ -16,7 +16,7 @@ dependencies = [
 embed = ["torch>=2.2", "open_clip_torch>=2.24"]
 capture = ["playwright>=1.44"]
 face = ["mediapipe>=0.10.14"]
-ui = ["fastapi>=0.110", "uvicorn>=0.29", "python-multipart>=0.0.9"]
+ui = ["fastapi>=0.110", "uvicorn>=0.29", "python-multipart>=0.0.9", "watchfiles>=0.21"]
 phone = [
     "mitmproxy>=11",
 ]
