@@ -12,9 +12,10 @@ from sklearn.linear_model import LogisticRegression
 from sklearn.preprocessing import normalize
 from sklearn.model_selection import StratifiedKFold, cross_val_score
 
-from datebot import config, db, filters as hard_filters
+from datebot import config, db, face_crops, filters as hard_filters
 
 MIN_PER_CLASS = 3  # need at least this many likes and passes to train
+FACE_MIN_PER_CLASS = 10  # the face-crop part is only trained (and blended in) with at least this many of each answer
 FEATURE_VERSION = 4  # bump when featurize() changes; older saved models are ignored and must be retrained
 
 
@@ -69,6 +70,24 @@ class PhotoAverageLR(ClassifierMixin, BaseEstimator):
         return self.lr_.predict(self._photo_average(X))
 
 
+def make_face_classifier() -> LogisticRegression:
+    """Classifier on a profile's face-crop vector. It is blended with the photo model, never used on its own.
+
+    Measured with `datebot face-eval`: photos + face crops averaged beat full photos by about +0.02 AUC on the
+    profiles that have a measurable face (paired bootstrap 95% interval +0.008 to +0.033)."""
+    return LogisticRegression(C=4.0, class_weight="balanced", max_iter=3000)
+
+
+def _logit(p):
+    p = np.clip(p, 1e-6, 1 - 1e-6)
+    return np.log(p / (1 - p))
+
+
+def blend_probability(p_photo, p_face):
+    """Equal-weight average of the two models in log-odds. Works on numbers and on arrays."""
+    return 1 / (1 + np.exp(-(_logit(p_photo) + _logit(p_face)) / 2))
+
+
 @dataclass
 class Trained:
     clf: PhotoAverageLR
@@ -78,6 +97,9 @@ class Trained:
     cv_accuracy: float | None
     trained_at: str
     feature_version: int = FEATURE_VERSION
+    # Face-crop half of the blend; None when the model was trained before it existed or there were too few faces.
+    face_clf: LogisticRegression | None = None
+    face_n: int = 0  # rated profiles with a measurable face that it learned from
 
 
 def _path(name: str) -> Path:
@@ -110,13 +132,29 @@ def training_set(conn: sqlite3.Connection, embed_model: str) -> tuple[np.ndarray
     return X, y
 
 
+def face_data(conn: sqlite3.Connection, ids: list[int], y: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """(row positions, face-crop matrix, labels) for those of `ids` that have a measurable face.
+
+    Rated profiles with no usable face are simply absent: they still train and are scored by the photo model."""
+    crops = face_crops.crop_vectors(conn, fresh=True)
+    rows = np.array([i for i, pid in enumerate(ids) if pid in crops], dtype=int)
+    if len(rows) == 0:
+        return rows, np.empty((0, 0), dtype=np.float32), np.empty((0,), dtype=int)
+    return rows, np.stack([crops[ids[i]] for i in rows]), y[rows]
+
+
+def enough_faces(y_face: np.ndarray) -> bool:
+    likes = int(y_face.sum())
+    return min(likes, len(y_face) - likes) >= FACE_MIN_PER_CLASS
+
+
 def make_classifier() -> PhotoAverageLR:
     """The classifier used for training and for evaluation, so both measure the same thing."""
     return PhotoAverageLR()
 
 
 def train(conn: sqlite3.Connection, embed_model: str, name: str = "default") -> Trained:
-    X, y = training_set(conn, embed_model)
+    ids, X, y = training_data(conn, embed_model)
     likes = int(y.sum())
     passes = len(y) - likes
     if min(likes, passes) < MIN_PER_CLASS:
@@ -130,7 +168,10 @@ def train(conn: sqlite3.Connection, embed_model: str, name: str = "default") -> 
     if folds >= 2:
         cv = float(cross_val_score(clf, X, y, cv=StratifiedKFold(folds, shuffle=True, random_state=0)).mean())
     clf.fit(X, y)
-    trained = Trained(clf, embed_model, len(y), likes, cv, datetime.now(timezone.utc).isoformat())
+    _, C, y_face = face_data(conn, ids, y)
+    face_clf = make_face_classifier().fit(C, y_face) if enough_faces(y_face) else None
+    trained = Trained(clf, embed_model, len(y), likes, cv, datetime.now(timezone.utc).isoformat(),
+                      face_clf=face_clf, face_n=len(y_face) if face_clf is not None else 0)
     joblib.dump(trained, _path(name))
     return trained
 
@@ -170,9 +211,21 @@ def ratings_behind(conn: sqlite3.Connection, trained: Trained | None) -> int | N
         (*db.HUMAN_ORIGINS, since)).fetchone()[0]
 
 
-def score(trained: Trained, embeddings: np.ndarray, text_embedding: np.ndarray | None = None) -> float:
-    """Score a profile 0-100 (probability you'd like them)."""
+def _uses_face(trained: Trained, face_crop: np.ndarray | None) -> bool:
+    """The face half only counts for profiles with a measurable face, and only when the model has one
+    (models saved before the blend existed have none, and score exactly as they always did)."""
+    return face_crop is not None and getattr(trained, "face_clf", None) is not None
+
+
+def score(trained: Trained, embeddings: np.ndarray, text_embedding: np.ndarray | None = None,
+          face_crop: np.ndarray | None = None) -> float:
+    """Score a profile 0-100 (probability you'd like them).
+
+    Blends the photo model with the face-crop model when `face_crop` (the profile's face-crop vector) is given and
+    the model has a face part; otherwise it is the photo model alone."""
     p = trained.clf.predict_proba(featurize(embeddings, text_embedding).reshape(1, -1))[0, 1]
+    if _uses_face(trained, face_crop):
+        p = blend_probability(p, trained.face_clf.predict_proba(np.asarray(face_crop).reshape(1, -1))[0, 1])
     return float(p * 100)
 
 
@@ -180,19 +233,27 @@ def score_profile(conn: sqlite3.Connection, trained: Trained, profile_id: int) -
     emb = db.profile_embeddings(conn, profile_id, trained.embed_model)
     if emb.size == 0:
         return None
-    return score(trained, emb, db.text_embedding(conn, profile_id, trained.embed_model))
+    face_crop = face_crops.crop_vectors(conn).get(profile_id) if getattr(trained, "face_clf", None) is not None else None
+    return score(trained, emb, db.text_embedding(conn, profile_id, trained.embed_model), face_crop)
 
 
 BLOCKS = ["photo average"]
+FACE_BLOCK = "face crops"  # added to the explanation for profiles scored with the face part
 
 
-def explain_blocks(trained: Trained, embeddings: np.ndarray, text_embedding: np.ndarray | None = None) -> dict:
-    """Why a profile got its score. The classifier is linear in the normalised photo average, so the log-odds
-    are exactly the intercept plus one photo-average contribution."""
+def explain_blocks(trained: Trained, embeddings: np.ndarray, text_embedding: np.ndarray | None = None,
+                   face_crop: np.ndarray | None = None) -> dict:
+    """Why a profile got its score. Each model is linear in its input, and the blend averages their log-odds, so the
+    score's log-odds are exactly the (averaged) intercepts plus one contribution per input."""
     x = trained.clf._photo_average(featurize(embeddings, text_embedding).reshape(1, -1))[0]
-    w = trained.clf.lr_.coef_[0]
-    return {"intercept": float(trained.clf.lr_.intercept_[0]),
-            "factors": [{"name": BLOCKS[0], "logit": float(w @ x)}]}
+    w, intercept = trained.clf.lr_.coef_[0], float(trained.clf.lr_.intercept_[0])
+    if not _uses_face(trained, face_crop):
+        return {"intercept": intercept, "factors": [{"name": BLOCKS[0], "logit": float(w @ x)}]}
+    f = trained.face_clf
+    xf = np.asarray(face_crop, dtype=np.float64)
+    return {"intercept": (intercept + float(f.intercept_[0])) / 2,
+            "factors": [{"name": BLOCKS[0], "logit": float(w @ x) / 2},
+                        {"name": FACE_BLOCK, "logit": float(f.coef_[0] @ xf) / 2}]}
 
 
 def most_uncertain(

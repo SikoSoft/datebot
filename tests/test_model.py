@@ -157,3 +157,91 @@ def test_ratings_behind_counts_human_ratings_since_training(tmp_path):
     conn.execute("INSERT INTO ratings (profile_id, liked, origin, created_at) VALUES (?,0,'app','2026-01-01 12:06:00')", (pids[1],))
     conn.execute("INSERT INTO ratings (profile_id, liked, origin, created_at) VALUES (?,0,'auto','2026-01-01 12:07:00')", (pids[2],))  # bot: ignored
     assert model.ratings_behind(conn, trained) == 2
+
+
+# --- face-crop blend ---------------------------------------------------------------------------------------------
+
+def _planted_crops(conn, skip=()):
+    """A face-crop vector per rated profile, with the like/pass signal planted in one direction."""
+    from datebot import face_crops  # noqa: F401  (patched by the tests below)
+    rng = np.random.default_rng(1)
+    crops = {}
+    for pid, liked in db.latest_ratings(conn).items():
+        if pid in skip:
+            continue
+        v = rng.normal(size=16)
+        v[0] += 2.0 * (int(liked) - 0.5)
+        crops[pid] = (v / np.linalg.norm(v)).astype(np.float32)
+    return crops
+
+
+def _use_crops(monkeypatch, crops):
+    from datebot import face_crops
+    monkeypatch.setattr(face_crops, "crop_vectors", lambda conn, fresh=False: crops)
+
+
+def test_trains_a_face_part_when_there_are_enough_faces(conn, monkeypatch):
+    seed(conn)
+    _use_crops(monkeypatch, _planted_crops(conn))
+    trained = model.train(conn, EMBED)
+    assert trained.face_clf is not None and trained.face_n == 24
+    assert model.load().face_n == 24  # survives saving and loading
+
+
+def test_no_face_part_without_faces_or_with_too_few(conn, monkeypatch):
+    seed(conn)
+    _use_crops(monkeypatch, {})
+    assert model.train(conn, EMBED).face_clf is None
+    few = dict(list(_planted_crops(conn).items())[:6])  # about 3 of each answer: below FACE_MIN_PER_CLASS
+    _use_crops(monkeypatch, few)
+    assert model.train(conn, EMBED).face_clf is None
+
+
+def test_score_is_the_blend_of_both_models_when_the_profile_has_a_face(conn, monkeypatch):
+    rng, good, _ = seed(conn)
+    crops = _planted_crops(conn)
+    _use_crops(monkeypatch, crops)
+    trained = model.train(conn, EMBED)
+    pid = next(iter(crops))
+    emb = db.profile_embeddings(conn, pid, EMBED)
+    p_photo = trained.clf.predict_proba(model.featurize(emb, None).reshape(1, -1))[0, 1]
+    p_face = trained.face_clf.predict_proba(crops[pid].reshape(1, -1))[0, 1]
+    expected = 100 / (1 + np.exp(-(np.log(p_photo / (1 - p_photo)) + np.log(p_face / (1 - p_face))) / 2))
+    assert model.score_profile(conn, trained, pid) == pytest.approx(expected, abs=1e-3)
+    assert model.score(trained, emb, None, crops[pid]) == pytest.approx(expected, abs=1e-3)
+
+
+def test_a_profile_without_a_face_gets_the_photo_score(conn, monkeypatch):
+    seed(conn)
+    pids = list(db.latest_ratings(conn))
+    crops = _planted_crops(conn, skip={pids[0]})
+    _use_crops(monkeypatch, crops)
+    trained = model.train(conn, EMBED)
+    emb = db.profile_embeddings(conn, pids[0], EMBED)
+    assert model.score_profile(conn, trained, pids[0]) == pytest.approx(model.score(trained, emb, None), abs=1e-9)
+    assert model.score(trained, emb, None, None) == model.score(trained, emb, None)
+
+
+def test_a_model_saved_before_the_blend_still_scores_as_before(conn, monkeypatch):
+    seed(conn)
+    _use_crops(monkeypatch, {})
+    trained = model.train(conn, EMBED)
+    del trained.__dict__["face_clf"], trained.__dict__["face_n"]  # what an old saved model looks like
+    pid = next(iter(db.latest_ratings(conn)))
+    _use_crops(monkeypatch, _planted_crops(conn))
+    emb = db.profile_embeddings(conn, pid, EMBED)
+    assert model.score(trained, emb, None, _planted_crops(conn)[pid]) == model.score(trained, emb, None)
+    assert model.score_profile(conn, trained, pid) == model.score(trained, emb, None)
+
+
+def test_explanation_still_sums_to_the_score_with_the_face_part(conn, monkeypatch):
+    seed(conn)
+    crops = _planted_crops(conn)
+    _use_crops(monkeypatch, crops)
+    trained = model.train(conn, EMBED)
+    pid = next(iter(crops))
+    emb = db.profile_embeddings(conn, pid, EMBED)
+    out = model.explain_blocks(trained, emb, None, crops[pid])
+    assert [f["name"] for f in out["factors"]] == ["photo average", "face crops"]
+    logit = out["intercept"] + sum(f["logit"] for f in out["factors"])
+    assert 1 / (1 + np.exp(-logit)) * 100 == pytest.approx(model.score(trained, emb, None, crops[pid]), abs=1e-3)
