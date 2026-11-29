@@ -33,6 +33,7 @@
 </head>
 <body>
 <script src="/static/nav.js"></script>
+<script src="/static/gallery.js"></script>
 <header>
   <h1>Review queue</h1>
   <div id="summary"></div>
@@ -81,7 +82,7 @@ function button(label, onclick) {
 function item(p, kind) {
   const box = el('div', 'item');
   const thumbs = el('div', 'thumbs');
-  p.photos.forEach(src => { const i = el('img'); i.src = src; i.alt = ''; i.loading = 'lazy'; thumbs.append(i); });
+  p.photos.forEach((_, n) => thumbs.append(galleryImg(p.photos, n)));
   const body = el('div', 'body');
   const h = el('h3');
   const nameLink = el('a', null, `${p.name || 'Unnamed'}${p.age ? ', ' + p.age : ''}`);

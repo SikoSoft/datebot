@@ -34,6 +34,7 @@
 </head>
 <body>
 <script src="/static/nav.js"></script>
+<script src="/static/gallery.js"></script>
 <header>
   <h1>Surprises</h1>
   <div id="summary" class="hint"></div>
@@ -78,7 +79,7 @@ function item(p, kind) {
   const changed = p.yours !== p.was;
   const box = el('div', 'item' + (changed ? ' changed' : ''));
   const thumbs = el('div', 'thumbs');
-  p.photos.forEach(src => { const i = el('img'); i.src = src; i.alt = ''; i.loading = 'lazy'; i.onclick = () => window.open(src, '_blank'); thumbs.append(i); });
+  p.photos.forEach((_, n) => thumbs.append(galleryImg(p.photos, n)));
   const body = el('div', 'body');
   const h = el('h3');
   const link = el('a', null, `${p.name || 'Unnamed'}${p.age ? ', ' + p.age : ''}`);
