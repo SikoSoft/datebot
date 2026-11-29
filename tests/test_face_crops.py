@@ -39,6 +39,20 @@ def test_vectors_are_computed_once_then_cached_until_faces_change(conn, monkeypa
     assert len(calls) == 2
 
 
+def test_fresh_and_age_force_a_recompute(conn, monkeypatch):
+    calls = []
+    monkeypatch.setattr(face_traits, "profile_faces", lambda c: calls.append(1) or {})
+    add_face(conn)
+    face_crops.crop_vectors(conn)
+    face_crops.crop_vectors(conn)
+    assert len(calls) == 1
+    face_crops.crop_vectors(conn, fresh=True)
+    assert len(calls) == 2
+    monkeypatch.setattr(face_crops, "MAX_AGE_S", -1.0)  # everything is "too old"
+    face_crops.crop_vectors(conn)
+    assert len(calls) == 3
+
+
 def test_profiles_without_a_crop_are_left_out(conn, monkeypatch):
     monkeypatch.setattr(face_traits, "profile_faces", lambda c: {
         1: face_traits.ProfileFace(1, 1, 1.0, {}, {}, None),
