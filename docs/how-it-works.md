@@ -104,7 +104,7 @@ Everything personal is in `data/` (gitignored; override the location with `DATEB
 |---|---|
 | `data/datebot.db` | SQLite: profiles, photo records, **embeddings**, ratings |
 | `data/photos/` | the photo files themselves (the originals the embeddings were computed from) |
-| `data/models/*.joblib` | trained models (named snapshots) |
+| `data/models/*.joblib` | trained models (named snapshots); see [model-and-backups.md](model-and-backups.md) |
 | `data/filters.json` | your hard filters |
 | `data/autoswipe.jsonl` | the auto-swipe journal |
 

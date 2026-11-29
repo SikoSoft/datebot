@@ -348,6 +348,9 @@ Everything personal lives under `data/` (gitignored; override with `DATEBOT_HOME
   These contain other people's photos, so keep the copy private/encrypted.
 - Take a backup before anything risky (schema changes, bulk edits, experiments that write to the db).
 
+For how the model file is stored, how big it is, how it relates to the profiles, and how to back each up, see
+[docs/model-and-backups.md](docs/model-and-backups.md).
+
 ## Resetting
 
 - `datebot reset-model` (or the UI button): forget the trained model; ratings are kept, so you can retrain.
