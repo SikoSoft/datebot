@@ -54,6 +54,7 @@ Behaviour telemetry + model built (browser input events verified in real Chrome;
 
 ## Working rules learned
 
+- **Every new page route must be reachable from the UI.** When adding a route that serves a page (`FileResponse` of an HTML file), add it to `PAGES` in `web/static/nav.js` (shared header) in the same change, or at minimum link to it from a relevant existing page. `tests/test_web.py::test_every_page_is_linked_in_nav` enforces the nav case; a page deliberately reached only via another page must be added to that test's allowlist.
 - **Behaviour telemetry is privacy-minimal and one-way:** never record keystrokes other than arrow-key names, never learn from `auto` interactions, and never feed the behaviour model into anything that acts on the account (or any timing/motion humanization for the bot) without asking the user first.
 - **API documentation:** every endpoint we discover or rely on (any app) is recorded in `docs/api-endpoints.md` with its purpose, data contract and a Verified/Seen/Unverified status. Update it in the same change as the parser; no real data or IDs in it.
 - Ask the user (AskUserQuestion) before decisions that act on their account or have no documented answer; they want this.

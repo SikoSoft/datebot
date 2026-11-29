@@ -284,3 +284,20 @@ def test_surprises_page_and_endpoint(client, monkeypatch):
     assert again[pid]["was"] is True and again[pid]["yours"] is False
     fresh = client.get("/api/surprises?limit=5&refresh=true").json()
     assert pid not in {p["id"] for p in fresh["liked"]}
+
+
+def test_every_page_is_linked_in_nav(client):
+    """Each HTML page route must appear in the shared nav (web/static/nav.js) so it is reachable from the UI."""
+    import re
+
+    from datebot.web.app import STATIC
+
+    nav = (STATIC / "nav.js").read_text()
+    linked = set(re.findall(r"\['(/[a-z-]*)',\s*'[^']+'\]", nav))
+    allowlist: set[str] = set()  # pages deliberately reached only via a link on another page
+    pages = {
+        r.path for r in client.app.routes
+        if getattr(r, "methods", None) and "GET" in r.methods and not r.path.startswith("/api")
+        and "{" not in r.path and r.path not in ("/openapi.json", "/docs", "/docs/oauth2-redirect", "/redoc")
+    }
+    assert pages - linked - allowlist == set(), "page routes missing from nav.js PAGES"
