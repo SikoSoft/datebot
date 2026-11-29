@@ -94,6 +94,15 @@ A `LogisticRegression` (regularised, `class_weight="balanced"`, since you pass o
 likes/passes. The score is `P(like) × 100`. Only your own ratings (`manual` and `app` origin) are labels: the bot's
 own swipes (`auto`) are never used for training.
 
+**Face-crop blend.** A second logistic regression is trained on each profile's face-crop vector (the weighted mean of
+its face-crop CLIP embeddings, from `datebot faces`). For a profile with a measurable face the score is the equal-weight
+average of the two models' log-odds; profiles without a face keep the photo-only score. On ~1000 rated profiles with a
+face this beat full photos by about +0.02 AUC (paired bootstrap 95% interval +0.008 to +0.033). It needs 10+ likes and
+10+ passes with faces, is stored inside the model snapshot (so `reset-model` and named snapshots cover it), and models
+saved before it existed score as before. `datebot eval` reports photos vs face crops vs blend and calibrates the
+auto-swipe bands on the blended scores, so re-run `eval` after retraining. The /browse "why" panel shows a face-crops
+factor for blended profiles.
+
 `datebot eval` tells you whether the model beats chance on profiles it was not trained on.
 
 ## Where things are stored

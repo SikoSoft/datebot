@@ -133,6 +133,10 @@ def train(name: str = typer.Option("default", help="Model name; use different na
             raise typer.Exit(1)
     cv = f", cross-val accuracy {t.cv_accuracy:.0%}" if t.cv_accuracy is not None else ""
     typer.echo(f"Trained '{name}' on {t.n_samples} ratings ({t.n_likes} likes){cv}.")
+    if t.face_clf is not None:
+        typer.echo(f"Face-crop model blended in, trained on {t.face_n} rated profiles with a measurable face.")
+    else:
+        typer.echo(f"No face-crop model (needs {model.FACE_MIN_PER_CLASS}+ likes and passes with faces: run `datebot faces`); scores use photos only.")
 
 
 @app.command()

@@ -11,7 +11,7 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
-from datebot import config, db, filters, ideal, ingest, insights, model, wants
+from datebot import config, db, face_crops, filters, ideal, ingest, insights, model, wants
 from datebot.web.details import profile_details
 from datebot.web.links import profile_url
 
@@ -215,7 +215,8 @@ def create_app() -> FastAPI:
             emb = db.profile_embeddings(conn, profile_id, trained.embed_model) if trained else None
             why = None
             if trained and emb is not None and emb.size:
-                why = model.explain_blocks(trained, emb, db.text_embedding(conn, profile_id, trained.embed_model))
+                face_crop = face_crops.crop_vectors(conn).get(profile_id)
+                why = model.explain_blocks(trained, emb, db.text_embedding(conn, profile_id, trained.embed_model), face_crop)
             card = _card(conn, profile_id, model.score_profile(conn, trained, profile_id) if trained else None)
             return {"profile": card, "yours": db.latest_ratings(conn).get(profile_id), "why": why,
                     "model_active": trained is not None}
