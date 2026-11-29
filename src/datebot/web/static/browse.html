@@ -166,6 +166,18 @@ $('prev').onclick = () => step(-1);
 $('next').onclick = () => step(1);
 $('jump').onchange = () => { const n = parseInt($('jump').value, 10); if (n >= 1 && n <= list.length) { idx = n - 1; show(); } };
 for (const id of ['sort', 'state', 'source']) $(id).onchange = () => { history.replaceState(null, '', location.pathname); apply(); };
+// Editing the #ID in the address bar (or following a /browse#ID link) jumps to that profile. The page's own
+// history.replaceState calls never fire this event, so it only reacts to the user.
+window.addEventListener('hashchange', () => {
+  const want = location.hash.match(/^#(\d+)$/);
+  if (!want) return;
+  const at = list.findIndex(i => i.id === +want[1]);
+  if (at >= 0) { idx = at; show(); return; }
+  if (!all.some(i => i.id === +want[1])) { $('view').replaceChildren(el('div', 'hint', `No saved profile #${want[1]}.`)); return; }
+  // It exists but the current filters or search hide it: clear them so it can be shown.
+  $('state').value = 'all'; $('source').value = ''; $('q').value = ''; matches = null;
+  apply();
+});
 let searchTimer = 0, searchSeq = 0;
 $('q').oninput = () => {
   clearTimeout(searchTimer);
