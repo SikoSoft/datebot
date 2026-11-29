@@ -206,3 +206,62 @@ def test_by_source_splits_the_pooled_report(seeded):
     assert r.by_source[0].n >= r.by_source[1].n
     text = evaluate.format_report(r)
     assert "By source" in text and "badoo" in text and "manual" in text
+
+
+# --- face-crop blend ---------------------------------------------------------------------------------------------
+
+def _crops(conn, skip=()):
+    from datebot import db
+
+    rng = np.random.default_rng(2)
+    out = {}
+    for pid, liked in db.latest_ratings(conn).items():
+        if pid in skip:
+            continue
+        v = rng.normal(size=16)
+        v[0] += 1.5 * (int(liked) - 0.5)
+        out[pid] = (v / np.linalg.norm(v)).astype(np.float32)
+    return out
+
+
+def _patch_crops(monkeypatch, crops):
+    from datebot import face_crops
+
+    monkeypatch.setattr(face_crops, "crop_vectors", lambda conn, fresh=False: crops)
+
+
+def test_run_reports_the_face_blend_and_scores_with_it(seeded, monkeypatch):
+    _patch_crops(monkeypatch, _crops(seeded))
+    r = evaluate.run(seeded, "fake")
+    b = r.face_blend
+    assert b is not None and b.n == 60 and b.likes == 30
+    assert b.photo_auc > 0.8 and b.face_auc > 0.6 and b.blend_auc > 0.8
+    assert r.headline.auc == pytest.approx(b.blend_auc)  # every profile has a face, so the headline is the blend
+    text = evaluate.format_report(r)
+    assert "Face-crop blend" in text and "face crops only" in text and "blended" in text
+
+
+def test_no_face_blend_section_without_faces(seeded, monkeypatch):
+    _patch_crops(monkeypatch, {})
+    r = evaluate.run(seeded, "fake")
+    assert r.face_blend is None
+    assert "Face-crop blend" not in evaluate.format_report(r)
+
+
+def test_profiles_without_a_face_keep_their_photo_score(seeded, monkeypatch):
+    ids, X, y = model.training_data(seeded, "fake")
+    photo = evaluate.oof_scores(X, y)
+    crops = _crops(seeded, skip=set(ids[:20]))
+    _patch_crops(monkeypatch, crops)
+    blended, b = evaluate.blended_oof(seeded, ids, y, photo)
+    assert b is not None and b.n == 40
+    assert np.array_equal(blended[:20], photo[:20])  # no face: unchanged
+    assert not np.array_equal(blended[20:], photo[20:])  # faces: blended
+
+
+def test_too_few_faces_leave_the_scores_alone(seeded, monkeypatch):
+    ids, X, y = model.training_data(seeded, "fake")
+    photo = evaluate.oof_scores(X, y)
+    _patch_crops(monkeypatch, dict(list(_crops(seeded).items())[:8]))
+    blended, b = evaluate.blended_oof(seeded, ids, y, photo)
+    assert b is None and np.array_equal(blended, photo)

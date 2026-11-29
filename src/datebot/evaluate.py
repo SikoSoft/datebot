@@ -254,6 +254,16 @@ class SourceStat:
 
 
 @dataclass
+class FaceBlend:
+    """How much the face-crop half adds, on the rated profiles that have a measurable face."""
+    n: int
+    likes: int
+    photo_auc: float | None  # the photo model alone, on these profiles
+    face_auc: float | None  # the face-crop model alone
+    blend_auc: float | None  # the two averaged: what scoring uses for these profiles
+
+
+@dataclass
 class Report:
     n: int
     likes: int
@@ -266,6 +276,7 @@ class Report:
     surprises: list[Surprise]
     warnings: list[str]
     by_source: list[SourceStat]
+    face_blend: FaceBlend | None = None  # None when there are too few rated faces for the blend to be in use
 
 
 def verdict(auc: float | None) -> str:
@@ -290,13 +301,30 @@ def by_source(conn, ids: list[int], y: np.ndarray, oof: np.ndarray) -> list[Sour
     return out
 
 
+def blended_oof(conn, ids: list[int], y: np.ndarray, photo_oof: np.ndarray) -> tuple[np.ndarray, FaceBlend | None]:
+    """Out-of-fold scores as the real scoring computes them: the photo and face-crop models averaged for profiles
+    with a measurable face, the photo score alone for the rest. Returns (scores, breakdown); the breakdown is None
+    (and the scores are the photo scores) when there are too few rated faces for the model to use the face part."""
+    rows, C, y_face = model.face_data(conn, ids, y)
+    if not model.enough_faces(y_face):
+        return photo_oof, None
+    face_oof = oof_scores(C, y_face, clf=model.make_face_classifier())
+    oof = photo_oof.copy()
+    oof[rows] = model.blend_probability(photo_oof[rows], face_oof)
+    return oof, FaceBlend(len(rows), int(y_face.sum()), safe_auc(y_face, photo_oof[rows]),
+                          safe_auc(y_face, face_oof), safe_auc(y_face, oof[rows]))
+
+
 def run(conn, embed_model: str, like_precision: float = 0.9, pass_precision: float = 0.95) -> Report:
-    """Evaluate the current ratings. Raises ValueError if there are too few to say anything."""
+    """Evaluate the current ratings. Raises ValueError if there are too few to say anything.
+
+    The headline, source split, surprises and auto-swipe bands use the blended scores (what scoring really outputs).
+    The ablation, learning curve and drift check study the photo/text features, so they stay photo-model only."""
     ids, X, y = model.training_data(conn, embed_model)
     if len(y) == 0:
         raise ValueError("No rated profiles with embeddings yet. Rate some profiles, then run: datebot embed")
     check_enough(y)
-    oof = oof_scores(X, y)
+    oof, face_blend = blended_oof(conn, ids, y, oof_scores(X, y))
     head = headline(y, oof)
     drift = drift_check(X, y)
     warnings = []
@@ -314,6 +342,7 @@ def run(conn, embed_model: str, like_precision: float = 0.9, pass_precision: flo
         ablation=ablation(X, y), drift=drift, curve=learning_curve(X, y),
         thresholds=suggest_thresholds(y, oof, like_precision, pass_precision),
         surprises=surprises(ids, y, oof), warnings=warnings, by_source=by_source(conn, ids, y, oof),
+        face_blend=face_blend,
     )
 
 
@@ -340,6 +369,11 @@ def format_report(r: Report, describe=lambda pid: f"#{pid}") -> str:
         *[f"  {name:<14} {_f(auc)}" + ("   (no bios captured yet)" if auc is None else "")
           for name, auc in r.ablation.items()],
     ]
+    if r.face_blend:
+        b = r.face_blend
+        lines += ["", f"Face-crop blend (the {b.n} rated profiles with a measurable face; {b.likes} likes). AUC:",
+                  f"  {'photos only':<14} {_f(b.photo_auc)}", f"  {'face crops only':<14} {_f(b.face_auc)}",
+                  f"  {'blended':<14} {_f(b.blend_auc)}   <- what scores use; the headline and bands include it"]
     if r.by_source:
         lines += ["", "By source (one pooled model; each app's profiles scored out-of-fold)"]
         for st in r.by_source:
