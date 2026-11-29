@@ -76,7 +76,7 @@ function traitBox(e) {
 
 function profCard(p) {
   const c = el('div', 'prof');
-  const big = el('img'); big.src = p.photos[0] || ''; big.loading = 'lazy'; big.style.cursor = 'zoom-in'; big.title = 'Open this profile'; big.onclick = () => open('/browse#' + p.id, '_blank'); c.append(big);
+  const big = el('img'); big.src = p.photos[0] || ''; big.loading = 'lazy'; big.style.cursor = 'zoom-in'; big.title = 'Open this profile'; big.onclick = () => location.href = '/browse#' + p.id; c.append(big);
   if (p.photos.length > 1) {
     const t = el('div', 'thumbs');
     p.photos.forEach(u => { const i = el('img'); i.src = u; i.loading = 'lazy'; i.onclick = () => big.src = u; t.append(i); });
@@ -84,7 +84,7 @@ function profCard(p) {
   }
   const info = el('div', 'info');
   const name = el('a', '', `${p.name || '#' + p.id}${p.age ? ', ' + p.age : ''}`);
-  name.href = '/browse#' + p.id; name.target = '_blank'; name.style.cssText = 'font-weight:700;color:inherit';
+  name.href = '/browse#' + p.id; name.style.cssText = 'font-weight:700;color:inherit';
   if (p.yours === true) name.append(el('span', 'tag l', 'you liked'));
   else if (p.yours === false) name.append(el('span', 'tag p', 'you passed'));
   else if (p.bot !== null && p.bot !== undefined) name.append(el('span', 'tag', 'bot ' + (p.bot ? 'liked' : 'passed')));

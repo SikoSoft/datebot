@@ -85,7 +85,7 @@ function item(p, kind) {
   const body = el('div', 'body');
   const h = el('h3');
   const nameLink = el('a', null, `${p.name || 'Unnamed'}${p.age ? ', ' + p.age : ''}`);
-  nameLink.href = '/browse#' + p.id; nameLink.target = '_blank'; nameLink.style.color = 'inherit'; nameLink.title = 'Open this profile';
+  nameLink.href = '/browse#' + p.id; nameLink.style.color = 'inherit'; nameLink.title = 'Open this profile';
   h.append(nameLink);
   if (p.score != null) h.append(el('span', 'score', `${Math.round(p.score)}`));
   body.append(h);

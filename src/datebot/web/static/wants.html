@@ -119,7 +119,7 @@ function item(r, denomLabel, withExamples) {
     const eg = el('div', 'eg');
     r.examples.forEach(e => {
       const line = el('div');
-      const a = el('a', '', '“' + e.text + '”'); a.href = '/browse#' + e.id; a.target = '_blank';
+      const a = el('a', '', '“' + e.text + '”'); a.href = '/browse#' + e.id;
       line.append(a); eg.append(line);
     });
     d.append(eg);
