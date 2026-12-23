@@ -79,6 +79,8 @@ uv run datebot ui                     # http://127.0.0.1:8000 : rate with the ar
 uv run datebot ui --reload            # dev: restart automatically when code changes (HTML/JS edits need only a browser refresh without it)
 ```
 
+On a phone (screen width up to 700px) the rate page swipes like Tinder (drag the card right to like, left to pass) and opens in **focus mode**: the nav bar, the title/Train/Evaluate/Reset header and the photo indicator bars are hidden, and the photo runs full width edge to edge. Tap the ✕ in the top-right corner to leave focus mode (the other pages and the buttons come back); the "Focus mode" button in the header turns it on again. Your choice is remembered in the browser. Focus mode never applies on wide screens.
+
 The rate page stays live while a `capture` session (Tinder, Badoo or Hinge) runs beside it: it polls every 3 seconds while the tab is visible, so the counts update without a reload, and if you swipe the profile that is on screen in the app, the card moves on by itself. This works for any app because every capture stores your swipe as a rating in the same database; it only applies to swipes that were recorded as ratings (a swipe on a profile the capture never saw is not).
 
 **Adding profiles from a folder of photos** (each subfolder = one profile)
