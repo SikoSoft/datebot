@@ -221,7 +221,7 @@ async function loadUpcoming(forId) {
   try {
     const r = await api('/api/next?skip=' + forId);
     if (!current || current.id !== forId) return;  // moved on while fetching
-    upcoming = r.profile;
+    upcoming = r.profile && r.profile.id !== forId ? r.profile : null;  // an older server ignores `skip` and echoes the current card
     if (upcoming) { new Image().src = upcoming.photos[0] || ''; (upcoming.photos.slice(1, 3)).forEach(u => { new Image().src = u; }); }
     const old = $('under');
     if (upcoming && !old) $('stage').prepend(underCard(upcoming));
