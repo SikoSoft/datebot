@@ -52,6 +52,10 @@
   body.focus main { margin:0; padding:0; max-width:none; }
   body.focus main > :not(#stage) { margin-left:16px; margin-right:16px; }
   body.focus .card { border:0; border-radius:0; }
+  #exitFocus { display:none; position:fixed; top:calc(8px + env(safe-area-inset-top)); right:8px; z-index:20; width:36px; height:36px; padding:0; border:0; border-radius:50%; background:rgba(0,0,0,.45); color:#fff; font-size:18px; line-height:1; cursor:pointer; }
+  body.focus #exitFocus { display:block; }
+  #enterFocus { display:none; }
+  body.mobile:not(.focus) #enterFocus { display:inline-block; }
   .stamp { position:absolute; top:28px; padding:2px 12px; font-size:30px; font-weight:800; letter-spacing:2px; border:4px solid; border-radius:8px; opacity:0; pointer-events:none; z-index:5; }
   .stamp.like { left:20px; color:var(--like); transform:rotate(-14deg); }
   .stamp.nope { right:20px; color:var(--pass); transform:rotate(14deg); }
@@ -66,6 +70,7 @@
   <div id="stats"></div>
   <div id="behind" class="stale" hidden></div>
   <div class="row">
+    <button class="sm" id="enterFocus">Focus mode</button>
     <button class="sm" id="train">Train model</button>
     <button class="sm" id="evaluate">Evaluate</button>
     <button class="sm" id="resetModel">Reset model</button>
@@ -73,6 +78,7 @@
   </div>
 </header>
 <main>
+  <button id="exitFocus" title="Exit focus mode" aria-label="Exit focus mode">✕</button>
   <div id="stage"></div>
   <div class="actions">
     <button id="pass">✕ Pass</button>
@@ -112,14 +118,18 @@ const MOBILE_QUERY = '(max-width: 700px)';
 const mobileMq = matchMedia(MOBILE_QUERY);
 let isMobile = mobileMq.matches;
 // Focus mode hides the nav bar, the header (title + Train/Evaluate/... buttons) and the photo stepper, and
-// makes the photo full width. Used alongside isMobile; for now it simply follows it.
-let focusMode = isMobile;
+// makes the photo full width. On mobile it is on unless the user exits it (✕ button; remembered in localStorage).
+let focusPref = localStorage.getItem('focusMode') !== 'off';  // user's choice, remembered; only matters on mobile
+let focusMode = isMobile && focusPref;
 function applyMode() {
-  focusMode = isMobile;
+  focusMode = isMobile && focusPref;
   document.body.classList.toggle('mobile', isMobile);
   document.body.classList.toggle('focus', focusMode);
   render();
 }
+const setFocus = on => { focusPref = on; localStorage.setItem('focusMode', on ? 'on' : 'off'); applyMode(); };
+$('exitFocus').onclick = () => setFocus(false);
+$('enterFocus').onclick = () => setFocus(true);
 mobileMq.addEventListener('change', e => { isMobile = e.matches; applyMode(); });
 
 const api = async (path, opts = {}) => {
