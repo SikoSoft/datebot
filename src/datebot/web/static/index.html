@@ -43,6 +43,13 @@
   details.filters .pair { display:flex; gap:8px; }
   #report { display:none; margin-top:16px; padding:12px 14px; border:1px solid var(--line); border-radius:12px; background:var(--card); overflow-x:auto; }
   #report pre { margin:0; font:12px/1.5 ui-monospace, Menlo, monospace; white-space:pre-wrap; }
+  /* Mobile layout: driven by body.mobile, which is set from the single `isMobile` flag in the script. */
+  body.mobile .actions { display:none; }
+  body.mobile .card { touch-action:pan-y; will-change:transform; }
+  body.mobile .hint.keys { display:none; }
+  .stamp { position:absolute; top:28px; padding:2px 12px; font-size:30px; font-weight:800; letter-spacing:2px; border:4px solid; border-radius:8px; opacity:0; pointer-events:none; z-index:5; }
+  .stamp.like { left:20px; color:var(--like); transform:rotate(-14deg); }
+  .stamp.nope { right:20px; color:var(--pass); transform:rotate(14deg); }
   .empty { padding:48px 16px; text-align:center; color:var(--muted); }
   #msg { min-height:20px; margin-top:12px; color:var(--muted); font-size:13px; }
 </style>
@@ -67,7 +74,7 @@
     <button id="like">♥ Like</button>
   </div>
   <div class="row"><button class="sm" id="undo">↶ Undo</button> <button class="sm" id="fake" title="Scam/fake: passes it and leaves it out of the insights stats">🚩 Fake (F)</button></div>
-  <div class="hint">Keys: ← pass · → like · F fake · Z undo · ↑/↓ photos</div>
+  <div class="hint keys">Keys: ← pass · → like · F fake · Z undo · ↑/↓ photos</div>
   <details class="filters">
     <summary>Deal-breakers <span id="hiddenCount" style="font-weight:400;color:var(--muted)"></span></summary>
     <div class="pair">
@@ -92,6 +99,18 @@
 <script>
 const $ = id => document.getElementById(id);
 let current = null, photoIdx = 0, busy = false;
+
+// Single source of truth for device-specific behaviour. Everything mobile-only (swipe gestures, hidden
+// buttons, CSS via body.mobile) is derived from `isMobile`; add further tweaks by reading it, never by
+// re-detecting the device. Screen width is the signal for now: swap the query below to change detection.
+const MOBILE_QUERY = '(max-width: 700px)';
+const mobileMq = matchMedia(MOBILE_QUERY);
+let isMobile = mobileMq.matches;
+function applyMode() {
+  document.body.classList.toggle('mobile', isMobile);
+  render();
+}
+mobileMq.addEventListener('change', e => { isMobile = e.matches; applyMode(); });
 
 const api = async (path, opts = {}) => {
   const r = await fetch(path, opts);
@@ -157,6 +176,61 @@ function render() {
   info.append(renderDetails(current.details));
   if (current.bio) { const p = document.createElement('p'); p.textContent = current.bio; info.append(p); }
   box.append(photo, info); stage.append(box);
+  if (isMobile) enableSwipe(box, photo);
+}
+
+// Tinder-style drag: the card follows the finger (with a slight tilt); releasing past the threshold
+// (or with a fast flick) throws it off-screen and rates it, otherwise it springs back.
+function enableSwipe(card, photo) {
+  const stampLike = document.createElement('div'); stampLike.className = 'stamp like'; stampLike.textContent = 'LIKE';
+  const stampNope = document.createElement('div'); stampNope.className = 'stamp nope'; stampNope.textContent = 'PASS';
+  photo.append(stampLike, stampNope);
+  let startX = 0, startY = 0, dx = 0, id = null, dragging = false, lastX = 0, lastT = 0, vx = 0;
+  const ACTIVATE = 8, DISTANCE = 0.3, FLICK = 0.6;  // px, fraction of card width, px/ms
+
+  const paint = () => {
+    card.style.transform = `translateX(${dx}px) rotate(${dx / 20}deg)`;
+    const k = Math.min(Math.abs(dx) / (card.offsetWidth * DISTANCE), 1);
+    stampLike.style.opacity = dx > 0 ? k : 0; stampNope.style.opacity = dx < 0 ? k : 0;
+  };
+  const reset = () => { card.style.transition = 'transform .2s'; dx = 0; paint(); };
+
+  photo.addEventListener('pointerdown', e => {
+    if (busy || id !== null || !e.isPrimary) return;
+    id = e.pointerId; startX = lastX = e.clientX; startY = e.clientY; lastT = e.timeStamp; dx = 0; vx = 0; dragging = false;
+  });
+  photo.addEventListener('pointermove', e => {
+    if (e.pointerId !== id) return;
+    if (!dragging) {
+      if (Math.abs(e.clientY - startY) > ACTIVATE && Math.abs(e.clientY - startY) > Math.abs(e.clientX - startX)) { id = null; return; }  // vertical scroll
+      if (Math.abs(e.clientX - startX) < ACTIVATE) return;
+      dragging = true; photo.setPointerCapture(id); card.style.transition = 'none';
+    }
+    dx = e.clientX - startX;
+    const dt = e.timeStamp - lastT;
+    if (dt > 0) vx = (e.clientX - lastX) / dt;
+    lastX = e.clientX; lastT = e.timeStamp;
+    paint();
+  });
+  const end = async e => {
+    if (e.pointerId !== id) return;
+    id = null;
+    if (!dragging) return;
+    dragging = false;
+    // The drag must not also count as a tap on the photo's prev/next areas.
+    const swallow = ev => ev.stopPropagation();
+    photo.addEventListener('click', swallow, true);
+    setTimeout(() => photo.removeEventListener('click', swallow, true), 50);
+    const commit = e.type === 'pointerup' && (Math.abs(dx) > card.offsetWidth * DISTANCE || Math.abs(vx) > FLICK && Math.sign(vx) === Math.sign(dx));
+    if (!commit || busy) return reset();
+    const liked = dx > 0;
+    card.style.transition = 'transform .25s ease-out';
+    dx = Math.sign(dx) * innerWidth * 1.2; paint();
+    await new Promise(r => setTimeout(r, 200));
+    await rate(liked);
+  };
+  photo.addEventListener('pointerup', end);
+  photo.addEventListener('pointercancel', end);
 }
 
 function step(d) {
@@ -177,7 +251,7 @@ async function rate(liked) {
   if (!current || busy) return;
   busy = true;
   try { await post('/api/rate', { profile_id: current.id, liked }); await load(); }
-  catch (e) { say(e.message); }
+  catch (e) { say(e.message); render(); }  // render() also snaps a swiped-away card back
   finally { busy = false; }
 }
 
@@ -255,6 +329,7 @@ const drop = $('drop');
 drop.addEventListener('drop', e => upload(e.dataTransfer.files));
 $('file').onchange = e => upload(e.target.files);
 
+applyMode();
 load().catch(e => say(e.message));
 loadFilters().catch(() => {});
 </script>
