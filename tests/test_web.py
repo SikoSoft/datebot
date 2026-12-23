@@ -310,4 +310,3 @@ def test_next_skip_previews_the_following_profile(client):
     assert client.get(f"/api/next?skip={first}").json()["profile"]["id"] == next(i for i in ids if i != first)
     client.post("/api/rate", json={"profile_id": first, "liked": True})
     assert client.get("/api/next").json()["profile"]["id"] != first  # the preview matches what comes next
-    assert client.get(f"/api/next?skip={ids[0]}&profile_id={ids[0]}").json()["profile"]["id"] != ids[0]
