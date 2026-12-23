@@ -47,6 +47,11 @@
   body.mobile .actions { display:none; }
   body.mobile .card { touch-action:pan-y; will-change:transform; }
   body.mobile .hint.keys { display:none; }
+  /* Focus mode (body.focus, from the `focusMode` flag): chrome hidden, photo edge to edge. */
+  body.focus #appnav, body.focus header { display:none; }
+  body.focus main { margin:0; padding:0; max-width:none; }
+  body.focus main > :not(#stage) { margin-left:16px; margin-right:16px; }
+  body.focus .card { border:0; border-radius:0; }
   .stamp { position:absolute; top:28px; padding:2px 12px; font-size:30px; font-weight:800; letter-spacing:2px; border:4px solid; border-radius:8px; opacity:0; pointer-events:none; z-index:5; }
   .stamp.like { left:20px; color:var(--like); transform:rotate(-14deg); }
   .stamp.nope { right:20px; color:var(--pass); transform:rotate(14deg); }
@@ -106,8 +111,13 @@ let current = null, photoIdx = 0, busy = false;
 const MOBILE_QUERY = '(max-width: 700px)';
 const mobileMq = matchMedia(MOBILE_QUERY);
 let isMobile = mobileMq.matches;
+// Focus mode hides the nav bar, the header (title + Train/Evaluate/... buttons) and the photo stepper, and
+// makes the photo full width. Used alongside isMobile; for now it simply follows it.
+let focusMode = isMobile;
 function applyMode() {
+  focusMode = isMobile;
   document.body.classList.toggle('mobile', isMobile);
+  document.body.classList.toggle('focus', focusMode);
   render();
 }
 mobileMq.addEventListener('change', e => { isMobile = e.matches; applyMode(); });
@@ -166,7 +176,8 @@ function render() {
     current.photos.forEach((_, i) => { const d = document.createElement('i'); if (i === photoIdx) d.className = 'on'; dots.append(d); });
     const l = document.createElement('button'); l.className = 'nav l'; l.onclick = () => step(-1);
     const r = document.createElement('button'); r.className = 'nav r'; r.onclick = () => step(1);
-    photo.append(dots, l, r);
+    if (!focusMode) photo.append(dots);
+    photo.append(l, r);
   }
   const info = document.createElement('div'); info.className = 'info';
   if (current.score != null) { const s = document.createElement('span'); s.className = 'score'; s.textContent = Math.round(current.score); s.title = 'Model score (0-100)'; info.append(s); }
