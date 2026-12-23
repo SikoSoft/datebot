@@ -304,8 +304,8 @@ def test_every_page_is_linked_in_nav(client):
 
 
 def test_next_skip_previews_the_following_profile(client):
-    ids = [client.post("/api/profiles", files=[("photos", ("a.png", png(), "image/png"))], data={"name": n}).json()["id"]
-           for n in ("Ann", "Bea")]
+    ids = [client.post("/api/profiles", files=[("photos", ("a.png", png(c), "image/png"))], data={"name": n}).json()["id"]
+           for n, c in (("Ann", "red"), ("Bea", "green"))]
     first = client.get("/api/next").json()["profile"]["id"]
     assert client.get(f"/api/next?skip={first}").json()["profile"]["id"] == next(i for i in ids if i != first)
     client.post("/api/rate", json={"profile_id": first, "liked": True})
