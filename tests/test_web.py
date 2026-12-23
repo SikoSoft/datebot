@@ -301,3 +301,13 @@ def test_every_page_is_linked_in_nav(client):
         and "{" not in r.path and r.path not in ("/openapi.json", "/docs", "/docs/oauth2-redirect", "/redoc")
     }
     assert pages - linked - allowlist == set(), "page routes missing from nav.js PAGES"
+
+
+def test_next_skip_previews_the_following_profile(client):
+    ids = [client.post("/api/profiles", files=[("photos", ("a.png", png(), "image/png"))], data={"name": n}).json()["id"]
+           for n in ("Ann", "Bea")]
+    first = client.get("/api/next").json()["profile"]["id"]
+    assert client.get(f"/api/next?skip={first}").json()["profile"]["id"] == next(i for i in ids if i != first)
+    client.post("/api/rate", json={"profile_id": first, "liked": True})
+    assert client.get("/api/next").json()["profile"]["id"] != first  # the preview matches what comes next
+    assert client.get(f"/api/next?skip={ids[0]}&profile_id={ids[0]}").json()["profile"]["id"] != ids[0]
