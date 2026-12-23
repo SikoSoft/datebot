@@ -46,6 +46,11 @@
   /* Mobile layout: driven by body.mobile, which is set from the single `isMobile` flag in the script. */
   body.mobile .actions { display:none; }
   body.mobile .card { touch-action:pan-y; will-change:transform; }
+  body.mobile .card.active { position:relative; z-index:1; }
+  /* The upcoming profile, pre-buffered under the active card; revealed (and scaled up) as the card is dragged aside. */
+  #stage { position:relative; }
+  .card.under { position:absolute; inset:0; z-index:0; pointer-events:none; transform:scale(.94); opacity:.7; }
+  .card.under .photo { height:100%; aspect-ratio:auto; min-height:0; }
   body.mobile .hint.keys { display:none; }
   /* Focus mode (body.focus, from the `focusMode` flag): chrome hidden, photo edge to edge. */
   body.focus #appnav, body.focus header { display:none; }
@@ -109,7 +114,7 @@
 </main>
 <script>
 const $ = id => document.getElementById(id);
-let current = null, photoIdx = 0, busy = false;
+let current = null, upcoming = null, photoIdx = 0, busy = false;
 
 // Single source of truth for device-specific behaviour. Everything mobile-only (swipe gestures, hidden
 // buttons, CSS via body.mobile) is derived from `isMobile`; add further tweaks by reading it, never by
@@ -177,7 +182,7 @@ function render() {
     box.textContent = 'Nothing to rate. Add profiles below.';
     stage.append(box); return;
   }
-  box.className = 'card';
+  box.className = 'card active';
   const photo = document.createElement('div'); photo.className = 'photo';
   const img = document.createElement('img'); img.src = current.photos[photoIdx]; img.alt = '';
   photo.append(img);
@@ -196,8 +201,31 @@ function render() {
   if (current.url) { const a = document.createElement('a'); a.href = current.url; a.target = '_blank'; a.rel = 'noopener noreferrer'; a.className = 'hint'; a.append('Open in ', appIcon(current.source), ' ↗'); info.append(a); }
   info.append(renderDetails(current.details));
   if (current.bio) { const p = document.createElement('p'); p.textContent = current.bio; info.append(p); }
-  box.append(photo, info); stage.append(box);
+  box.append(photo, info);
+  if (isMobile && upcoming) stage.append(underCard(upcoming));
+  stage.append(box);
   if (isMobile) enableSwipe(box, photo);
+}
+
+// Lightweight card for the next profile (first photo + name), laid under the active one.
+function underCard(p) {
+  const u = document.createElement('div'); u.className = 'card under'; u.id = 'under';
+  const photo = document.createElement('div'); photo.className = 'photo';
+  const img = document.createElement('img'); img.src = p.photos[0] || ''; img.alt = '';
+  photo.append(img); u.append(photo);
+  return u;
+}
+async function loadUpcoming(forId) {
+  upcoming = null;
+  if (!isMobile || !forId) return;
+  try {
+    const r = await api('/api/next?skip=' + forId);
+    if (!current || current.id !== forId) return;  // moved on while fetching
+    upcoming = r.profile;
+    if (upcoming) { new Image().src = upcoming.photos[0] || ''; (upcoming.photos.slice(1, 3)).forEach(u => { new Image().src = u; }); }
+    const old = $('under');
+    if (upcoming && !old) $('stage').prepend(underCard(upcoming));
+  } catch (e) { /* preview is optional */ }
 }
 
 // Tinder-style drag: the card follows the finger (with a slight tilt); releasing past the threshold
@@ -213,6 +241,8 @@ function enableSwipe(card, photo) {
     card.style.transform = `translateX(${dx}px) rotate(${dx / 20}deg)`;
     const k = Math.min(Math.abs(dx) / (card.offsetWidth * DISTANCE), 1);
     stampLike.style.opacity = dx > 0 ? k : 0; stampNope.style.opacity = dx < 0 ? k : 0;
+    const u = $('under');
+    if (u) { u.style.transition = card.style.transition; u.style.transform = `scale(${0.94 + 0.06 * k})`; u.style.opacity = 0.7 + 0.3 * k; }
   };
   const reset = () => { card.style.transition = 'transform .2s'; dx = 0; paint(); };
 
@@ -264,8 +294,9 @@ async function load() {
   const want = new URLSearchParams(location.search).get('profile');  // from Browse: "Rate this profile"
   if (want) history.replaceState(null, '', location.pathname);  // only pins the first card
   const r = await api('/api/next' + (want ? '?profile_id=' + encodeURIComponent(want) : ''));
-  current = r.profile; photoIdx = 0;
+  current = r.profile; photoIdx = 0; upcoming = null;  // never show the previous preview under a new card
   renderStats(r.stats); render();
+  loadUpcoming(current && current.id);
 }
 
 async function rate(liked) {
